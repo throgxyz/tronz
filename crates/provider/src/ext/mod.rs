@@ -5,7 +5,7 @@
 //! the methods on your provider:
 //!
 //! ```ignore
-//! use tronz_provider::ext::{Trc10Api, WitnessApi};
+//! use tron_provider::ext::{Trc10Api, WitnessApi};
 //!
 //! let info = provider.get_asset_info("1000001").await?;
 //! let pending = provider

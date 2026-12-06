@@ -1,12 +1,12 @@
 [workspace]
 members  = ["crates/*", "tools/codegen"]
-# Test-only gRPC server crate; a path dev-dependency of tronz-provider, kept out
-# of the workspace so its protobuf/server generation never runs on normal builds.
+# `crates/provider/tests/support` is a test-only gRPC server, a path
+# dev-dependency of tron-provider.
 exclude  = ["crates/provider/tests/support"]
 resolver = "2"
 
 [workspace.package]
-version      = "0.5.2"
+version      = "0.6.0"
 edition      = "2024"
 rust-version = "1.91.1"
 license      = "MIT OR Apache-2.0"
@@ -15,14 +15,14 @@ readme       = "README.md"
 
 [workspace.dependencies]
 # internal
-tronz-primitives  = { path = "crates/primitives", version = "0.5.2", default-features = false }
-tronz-abi         = { path = "crates/abi", version = "0.5.2", default-features = false }
-tronz-signer      = { path = "crates/signer", version = "0.5.2", default-features = false }
-tronz-signer-aws  = { path = "crates/signer-aws", version = "0.5.2", default-features = false }
-tronz-rpc-types   = { path = "crates/rpc-types", version = "0.5.2", default-features = false }
-tronz-provider    = { path = "crates/provider", version = "0.5.2", default-features = false }
-tronz-contract    = { path = "crates/contract", version = "0.5.2", default-features = false }
-tronz-sol-macro   = { path = "crates/sol-macro", version = "0.5.2" }
+tronz-primitives  = { package = "tron-primitives", path = "../tron-core/crates/primitives", version = "0.6.0", default-features = false }
+tronz-abi         = { package = "tron-abi", path = "../tron-core/crates/abi", version = "0.6.0", default-features = false }
+tronz-signer      = { package = "tron-signer", path = "../tron-core/crates/signer", version = "0.6.0", default-features = false }
+tron-signer-aws   = { path = "crates/signer-aws", version = "0.6.0", default-features = false }
+tronz-rpc-types   = { package = "tron-rpc-types", path = "../tron-core/crates/rpc-types", version = "0.6.0", default-features = false }
+tron-provider    = { path = "crates/provider", version = "0.6.0", default-features = false }
+tronz-contract    = { package = "tron-contract", path = "../tron-core/crates/contract", version = "0.6.0", default-features = false }
+tronz-sol-macro   = { package = "tron-sol-macro", path = "../tron-core/crates/sol-macro", version = "0.6.0" }
 
 # alloy (reused directly)
 alloy-primitives = { version = "1", default-features = false, features = ["std", "serde"] }
@@ -69,10 +69,6 @@ async-trait = { version = "0.1.92" }
 auto_impl   = { version = "1.2" }
 tokio       = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
 futures     = { version = "0.3" }
-
-# serde
-serde      = { version = "1", features = ["derive"] }
-serde_json = { version = "1" }
 
 # error
 thiserror = { version = "2" }

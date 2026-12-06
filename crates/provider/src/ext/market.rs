@@ -19,8 +19,8 @@ use crate::{
 /// # Example
 ///
 /// ```no_run
-/// use tronz_provider::ext::MarketApi;
-/// # async fn run(provider: impl tronz_provider::TronProvider) -> tronz_provider::Result<()> {
+/// use tron_provider::ext::MarketApi;
+/// # async fn run(provider: impl tron_provider::TronProvider) -> tron_provider::Result<()> {
 /// // Fetch all active trading pairs
 /// let pairs = provider.get_market_pair_list().await?;
 ///

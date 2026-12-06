@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::provider::{ContractReadProvider, RootProvider, TronProvider};
+use crate::{
+    provider::{RootProvider, TronProvider, contract_map},
+    types::{RawTransaction, TransactionRequest},
+};
 
 /// A [`TronProvider`] with its concrete type erased.
 ///
@@ -20,9 +23,9 @@ use crate::provider::{ContractReadProvider, RootProvider, TronProvider};
 /// # Examples
 ///
 /// ```no_run
-/// # use tronz_provider::{DynProvider, ProviderBuilder, TronProvider};
+/// # use tron_provider::{DynProvider, ProviderBuilder, TronProvider};
 /// # use tronz_signer::TronWallet;
-/// # async fn run(wallet: TronWallet) -> tronz_provider::Result<()> {
+/// # async fn run(wallet: TronWallet) -> tron_provider::Result<()> {
 /// let provider = ProviderBuilder::new().wallet(wallet).connect("grpc.trongrid.io:50051").await?;
 ///
 /// // Two differently-stacked providers, one type.
@@ -50,9 +53,69 @@ impl core::fmt::Debug for DynProvider {
     }
 }
 
-impl ContractReadProvider for DynProvider {
-    fn inner_read(&self) -> Option<&dyn ContractReadProvider> {
-        Some(&*self.0)
+#[async_trait]
+impl tronz_contract::ContractReadProvider for DynProvider {
+    fn default_caller(&self) -> Option<tronz_primitives::Address> {
+        tronz_contract::ContractReadProvider::default_caller(&*self.0)
+    }
+
+    async fn call_contract(
+        &self,
+        params: crate::types::TriggerSmartContract,
+    ) -> tronz_contract::Result<crate::types::ConstantCallResult> {
+        tronz_contract::ContractReadProvider::call_contract(&*self.0, params).await
+    }
+
+    async fn estimate_contract_energy(
+        &self,
+        params: crate::types::TriggerSmartContract,
+    ) -> tronz_contract::Result<i64> {
+        tronz_contract::ContractReadProvider::estimate_contract_energy(&*self.0, params).await
+    }
+
+    async fn transaction_info(
+        &self,
+        tx_id: tronz_primitives::TxId,
+    ) -> tronz_contract::Result<Option<crate::types::TransactionInfo>> {
+        tronz_contract::ContractReadProvider::transaction_info(&*self.0, tx_id).await
+    }
+
+    async fn transaction_infos_by_block(
+        &self,
+        block_num: i64,
+    ) -> tronz_contract::Result<Vec<crate::types::TransactionInfo>> {
+        tronz_contract::ContractReadProvider::transaction_infos_by_block(&*self.0, block_num).await
+    }
+
+    async fn latest_block_number(&self) -> tronz_contract::Result<i64> {
+        tronz_contract::ContractReadProvider::latest_block_number(&*self.0).await
+    }
+}
+
+#[async_trait]
+impl tronz_contract::ContractWriteProvider for DynProvider {
+    type Pending = crate::PendingTransaction;
+
+    fn signer_address(&self) -> Option<tronz_primitives::Address> {
+        TronProvider::signer_address(&*self.0)
+    }
+
+    async fn send_transaction(
+        &self,
+        request: TransactionRequest,
+    ) -> tronz_contract::Result<Self::Pending> {
+        TronProvider::send_transaction(&*self.0, request)
+            .await
+            .map_err(contract_map::to_contract_error)
+    }
+
+    async fn build_transaction(
+        &self,
+        request: TransactionRequest,
+    ) -> tronz_contract::Result<RawTransaction> {
+        TronProvider::build_transaction(&*self.0, request)
+            .await
+            .map_err(contract_map::to_contract_error)
     }
 }
 

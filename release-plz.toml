@@ -21,14 +21,8 @@ commit_parsers = [
 [[package]]
 name = "tronz"
 changelog_include = [
-    "tronz-abi",
-    "tronz-contract",
-    "tronz-primitives",
-    "tronz-provider",
-    "tronz-rpc-types",
-    "tronz-signer",
-    "tronz-signer-aws",
-    "tronz-sol-macro",
+    "tron-provider",
+    "tron-signer-aws",
 ]
 changelog_path = "CHANGELOG.md"
 changelog_update = true

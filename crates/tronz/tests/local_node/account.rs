@@ -16,7 +16,7 @@ pub(crate) async fn prepare_secondary_account(ctx: &TreTestContext) -> Result<()
 
 async fn activate_secondary_account(ctx: &TreTestContext) -> Result<()> {
     assert!(
-        !ctx.genesis_provider.get_account(ctx.secondary_account).await?.is_activated,
+        !ctx.genesis_provider.get_account(ctx.secondary_account).await?.is_activated(),
         "secondary account already exists; the suite needs a fresh TRE node"
     );
     wait_for_confirmed_transaction(
@@ -32,7 +32,7 @@ async fn activate_secondary_account(ctx: &TreTestContext) -> Result<()> {
             .await?,
     )
     .await?;
-    assert!(ctx.genesis_provider.get_account(ctx.secondary_account).await?.is_activated);
+    assert!(ctx.genesis_provider.get_account(ctx.secondary_account).await?.is_activated());
     Ok(())
 }
 

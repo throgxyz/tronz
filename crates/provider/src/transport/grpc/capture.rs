@@ -9,7 +9,7 @@
 //! TRONZ_CAPTURE_URL=http://<host>:50051 \
 //!   TRONZ_TX_SUCCESS=<txid_hex> \
 //!   TRONZ_TX_REVERTED=<txid_hex> \
-//!   cargo test -p tronz-provider --all-features \
+//!   cargo test -p tron-provider --all-features \
 //!     -- --ignored transport::grpc::capture --nocapture
 //! git add crates/provider/src/transport/grpc/fixtures/*.bin
 //! ```

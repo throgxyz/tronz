@@ -1,10 +1,9 @@
 # Standalone test-support crate: a deterministic local `protocol.WalletSolidity`
-# gRPC server for `tronz-provider`'s SolidityNode transport tests.
+# gRPC server for `tron-provider`'s SolidityNode transport tests.
 #
-# Its own `[workspace]` table detaches it from the parent workspace so its
-# test-only protobuf/server generation never touches the production build.
+# The parent workspace excludes this crate and uses it as a dev dependency.
 [package]
-name = "tronz-provider-test-support"
+name = "tron-provider-test-support"
 version = "0.0.0"
 edition = "2024"
 publish = false

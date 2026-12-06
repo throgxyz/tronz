@@ -1,4 +1,4 @@
-# tronz-signer-aws
+# tron-signer-aws
 
 AWS KMS signer for the [tronz](https://github.com/throgxyz/tronz) TRON SDK.
 
@@ -19,9 +19,13 @@ depend on a matching version themselves.
 
 ## Usage
 
+Enable `tronz`'s `signer-aws` feature and import `tronz::AwsSigner` in an
+application. The KMS client SDK is available at `tronz::signers::aws::aws_sdk_kms`.
+The examples below use the `tron-signer-aws` crate directly.
+
 ```rust,no_run
 use tronz_signer::TronSigner;
-use tronz_signer_aws::{aws_sdk_kms, AwsSigner};
+use tron_signer_aws::{aws_sdk_kms, AwsSigner};
 use tronz_primitives::B256;
 
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
@@ -44,7 +48,7 @@ keys living elsewhere:
 
 ```rust,no_run
 use tronz_signer::{LocalSigner, TronNetworkWallet, TronSigner, TronWallet};
-use tronz_signer_aws::AwsSigner;
+use tron_signer_aws::AwsSigner;
 use tronz_primitives::B256;
 
 # async fn example(kms_signer: AwsSigner, local: LocalSigner) -> Result<(), Box<dyn std::error::Error>> {
@@ -80,7 +84,7 @@ A live integration test is included but gated behind `#[ignore]`. Set
 `AWS_KEY_ID` and provide valid credentials, then run:
 
 ```sh
-AWS_KEY_ID=<key-id> cargo test -p tronz-signer-aws -- --ignored
+AWS_KEY_ID=<key-id> cargo test -p tron-signer-aws -- --ignored
 ```
 
 ## License

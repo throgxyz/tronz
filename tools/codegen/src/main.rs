@@ -1,8 +1,9 @@
 //! Workspace tasks.
 //!
-//! `cargo codegen` regenerates the protobuf bindings that are committed to
-//! the tree. It is the only thing in the workspace that runs `protoc`, so
-//! building or publishing any crate never needs it installed.
+//! `cargo codegen` uses the schema in the sibling `tron-core` checkout to
+//! regenerate its protobuf messages and the gRPC clients in `tron-provider`.
+//! Code generation and the gRPC test server require `protoc`. Production builds
+//! use the committed bindings.
 
 use std::{
     error::Error,
@@ -23,8 +24,8 @@ const BYTES_FIELDS: &[&str] = &[
     ".protocol.Transaction.signature",
 ];
 
-/// Every message in the `protocol` package belongs to this crate, and this is
-/// the module path the service clients are pointed at.
+/// Rust module for protobuf messages in `tron-provider`, where the
+/// `tron-rpc-types` package is imported as `tronz_rpc_types`.
 const MESSAGES_MODULE: &str = "::tronz_rpc_types::proto";
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -49,7 +50,8 @@ enum Mode {
 /// so exactly one crate defines each message.
 fn codegen(mode: Mode) -> Result<(), Box<dyn Error>> {
     let root = repo_root();
-    let proto_root = root.join("crates/rpc-types/proto");
+    let rpc_types = root.join("../tron-core/crates/rpc-types");
+    let proto_root = rpc_types.join("proto");
     let entry = proto_root.join("tron/api/api.proto");
     // Core messages import each other relative to `tron/`, while `api.proto`
     // imports the Google annotations relative to the root.
@@ -82,7 +84,7 @@ fn codegen(mode: Mode) -> Result<(), Box<dyn Error>> {
     for (from, to, what) in [
         (
             messages_out.join("protocol.rs"),
-            root.join("crates/rpc-types/src/generated/protocol.rs"),
+            rpc_types.join("src/generated/protocol.rs"),
             "the `protocol` protobuf messages",
         ),
         (

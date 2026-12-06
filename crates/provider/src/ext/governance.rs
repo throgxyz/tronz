@@ -25,17 +25,13 @@ use crate::{
 /// # Example
 ///
 /// ```no_run
-/// use tronz_provider::ext::GovernanceApi;
-/// # async fn run(provider: impl tronz_provider::TronProvider) -> tronz_provider::Result<()> {
+/// use tron_provider::ext::GovernanceApi;
+/// # async fn run(provider: impl tron_provider::TronProvider) -> tron_provider::Result<()> {
 /// // List all proposals
 /// let proposals = provider.list_proposals().await?;
 ///
 /// // Submit a proposal to change chain parameter 3 (max CPU time)
-/// let pending = provider
-///     .submit_proposal()
-///     .parameter(3, 50)
-///     .send()
-///     .await?;
+/// let pending = provider.submit_proposal().parameter(3, 50).send().await?;
 /// # Ok(()) }
 /// ```
 pub trait GovernanceApi: TronProvider + Sized {

@@ -19,8 +19,8 @@ use crate::{
 /// # Example
 ///
 /// ```no_run
-/// use tronz_provider::ext::Trc10Api;
-/// # async fn run(provider: impl tronz_provider::TronProvider, recipient: tronz_primitives::Address) -> tronz_provider::Result<()> {
+/// use tron_provider::ext::Trc10Api;
+/// # async fn run(provider: impl tron_provider::TronProvider, recipient: tronz_primitives::Address) -> tron_provider::Result<()> {
 /// // Query token metadata
 /// let info = provider.get_asset_info("1000001").await?.expect("token exists");
 /// println!("{} ({}), decimals={}", info.name, info.abbr, info.decimals);
@@ -100,8 +100,8 @@ pub trait Trc10Api: TronProvider + Sized {
     /// # Example
     ///
     /// ```no_run
-    /// use tronz_provider::ext::Trc10Api;
-    /// # async fn run(provider: impl tronz_provider::TronProvider) -> tronz_provider::Result<()> {
+    /// use tron_provider::ext::Trc10Api;
+    /// # async fn run(provider: impl tron_provider::TronProvider) -> tron_provider::Result<()> {
     /// let pending = provider
     ///     .issue_trc10()
     ///     .name("MyToken")
@@ -487,7 +487,8 @@ impl<'a, P: TronProvider> ParticipateTrc10Builder<'a, P> {
         let owner = resolve_owner(self.owner, self.provider)?;
         let to = self.to.ok_or(Error::missing_field("to"))?;
         let token_id = self.token_id.ok_or(Error::missing_field("token_id"))?;
-        let amount = self.amount.ok_or(Error::missing_field("amount"))?;
+        let sun = self.amount.ok_or(Error::missing_field("amount"))?;
+        let amount = tronz_primitives::Trx::from_sun(sun).map_err(Error::local_usage)?;
 
         Ok(TransactionRequest {
             contract: Some(ContractType::ParticipateAssetIssue(ParticipateAssetIssueContract {

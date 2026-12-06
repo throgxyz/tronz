@@ -1,30 +1,49 @@
-# tronz-provider
+# tron-provider
 
-The workhorse crate of the [tronz](https://github.com/throgxyz/tronz) TRON SDK.
-
-Owns the gRPC transports, the high-level [`TronProvider`] trait with its typed
-operation builders, and the read-only [`SolidityProvider`]. The domain model
-itself belongs to [`tronz-rpc-types`], and is re-exported here as
-[`types`](crate::types) so a provider is the only dependency needed to use it.
+Implements gRPC transports for TRON FullNodes and SolidityNodes, the high-level
+[`TronProvider`] trait with its typed operation builders, and the read-only
+[`SolidityProvider`]. The domain model comes from [`tron-rpc-types`] and is
+available through [`types`](crate::types). Use `tronvia` for node HTTP APIs and
+TronGrid indexer queries.
 
 Contract metadata is exposed as [`TronAbi`](crate::types::TronAbi) so protobuf
 information is preserved without forcing provider-only users to depend on Alloy
 ABI types.
 
-[`tronz-rpc-types`]: tronz_rpc_types
+[`tron-rpc-types`]: tronz_rpc_types
 
 ## Usage
 
-```rust,no_run
-use tronz_provider::{ProviderBuilder, TronProvider};
-use tronz_provider::transport::grpc::TRONGRID_MAINNET;
+Application code can import `ProviderBuilder` and `TronProvider` from `tronz`.
+The examples here show the `tron-provider` crate directly.
 
-# async fn run() -> tronz_provider::Result<()> {
+```rust,no_run
+use tron_provider::{ProviderBuilder, TronProvider};
+use tron_provider::transport::grpc::TRONGRID_MAINNET;
+
+# async fn run() -> tron_provider::Result<()> {
 let provider = ProviderBuilder::new().connect_grpc(TRONGRID_MAINNET).await?;
 let block = provider.get_now_block().await?;
 println!("latest block: {}", block.number);
 # Ok(()) }
 ```
+
+### Preflight a transaction
+
+Call `TronProvider::preflight(&raw, signature_count)` on the final unsigned
+transaction. The estimate includes Bandwidth and Energy shortfalls, expected
+TRX fees, and any additional TRX needed to cover the transfer and fees. It also
+reports whether a native transfer would activate the recipient and applies the
+chain's separate account-creation fees and Bandwidth rules.
+
+A preflight is a read-only snapshot. It uses the contract policy and the
+deployer's available Energy quota to estimate Energy sharing, and assumes no
+TRC-10 issuer Bandwidth subsidy. `fee_limit_exceeded` compares the caller's
+full Energy share with the budget, including Energy paid from the caller's quota.
+
+Use `ContractReadProvider::estimate_energy_via_constant_call` for simulation
+energy alone and `types::estimate_bandwidth_from_raw_data_hex` for a local
+Bandwidth estimate with an explicit signature count.
 
 ### One provider type for the node and for tests
 
@@ -33,10 +52,10 @@ about how it reaches the node — the same named type is driven by a real node o
 `MockTransport`:
 
 ```rust,no_run
-use tronz_provider::{ProviderBuilder, ReadProvider, TronProvider};
-use tronz_provider::transport::grpc::{GrpcTransport, TRONGRID_MAINNET};
+use tron_provider::{ProviderBuilder, ReadProvider, TronProvider};
+use tron_provider::transport::grpc::{GrpcTransport, TRONGRID_MAINNET};
 
-# async fn run() -> tronz_provider::Result<()> {
+# async fn run() -> tron_provider::Result<()> {
 let transport = GrpcTransport::connect(TRONGRID_MAINNET).await?;
 let provider: ReadProvider = ProviderBuilder::new().connect_transport(transport);
 
@@ -48,10 +67,10 @@ println!("latest block: {}", provider.get_now_block().await?.number);
 is the filler chain; `.erased()` drops that too, at one pointer hop per call:
 
 ```rust,no_run
-use tronz_provider::{DynProvider, ProviderBuilder, TronProvider};
+use tron_provider::{DynProvider, ProviderBuilder, TronProvider};
 # use tronz_signer::TronWallet;
 
-# async fn run(wallet: TronWallet) -> tronz_provider::Result<()> {
+# async fn run(wallet: TronWallet) -> tron_provider::Result<()> {
 let a = ProviderBuilder::new().connect("grpc.trongrid.io:50051").await?.erased();
 let b = ProviderBuilder::new().wallet(wallet).connect("grpc.trongrid.io:50051").await?.erased();
 
@@ -65,14 +84,15 @@ for provider in &providers {
 
 ### Layers
 
-`TronProvider` is implementable downstream. A wrapper says what it wraps in three
-lines — `root()`, `inner()`, and `inner_read()` — overrides the handful of calls it
-cares about, and the rest keep travelling down the stack on their own:
+`TronProvider` is implementable downstream. A wrapper supplies `root()` and
+`inner()`, forwards `ContractReadProvider` to the provider it wraps, and
+overrides the handful of calls it cares about. The rest keep travelling down
+the stack on their own:
 
 ```rust,no_run
-use tronz_provider::{ProviderBuilder, TronProvider, layers::LoggingLayer};
+use tron_provider::{ProviderBuilder, TronProvider, layers::LoggingLayer};
 
-# async fn run() -> tronz_provider::Result<()> {
+# async fn run() -> tron_provider::Result<()> {
 let provider = ProviderBuilder::new()
     .layer(LoggingLayer)
     .connect("grpc.trongrid.io:50051")
@@ -82,9 +102,10 @@ println!("{}", provider.get_now_block().await?.number);
 # Ok(()) }
 ```
 
-Every default method asks `inner()` (or `inner_read()`, for the contract reads)
-before it reaches the transport, so a call the outer layer says nothing about still
-runs an inner layer's version of it. One gap
+Every default method asks `inner()` before it reaches the transport, so a call
+the outer layer says nothing about still runs an inner layer's version of it.
+Contract reads take the same path through `ContractReadProvider`, which a wrapper
+forwards to its inner provider. One gap
 remains: a `PendingTransaction` holds the root provider, so polling for a receipt
 does not run the layers the transaction was sent through — Alloy's
 `PendingTransactionBuilder` holds a `RootProvider` for the same reason.
@@ -95,7 +116,7 @@ level down, where it needs to name nothing:
 
 ```rust,no_run
 use async_trait::async_trait;
-use tronz_provider::transport::grpc::{GrpcCall, GrpcMiddleware, GrpcOutcome, GrpcTransport};
+use tron_provider::transport::grpc::{GrpcCall, GrpcMiddleware, GrpcOutcome, GrpcTransport};
 
 struct Metrics;
 
@@ -106,7 +127,7 @@ impl GrpcMiddleware for Metrics {
     }
 }
 
-# async fn run() -> Result<(), tronz_provider::TransportErrorKind> {
+# async fn run() -> Result<(), tron_provider::TransportErrorKind> {
 let transport = GrpcTransport::builder()
     .with_middleware(std::sync::Arc::new(Metrics))
     .connect("grpc.trongrid.io:50051")
@@ -130,7 +151,7 @@ a wall clock: it covers the RPCs as well as the waits between them.
 ```rust,no_run
 use core::time::Duration;
 
-use tronz_provider::{PendingTransaction, PendingTransactionError};
+use tron_provider::{PendingTransaction, PendingTransactionError};
 
 # async fn run(pending: PendingTransaction) -> Result<(), PendingTransactionError> {
 let pending = pending
@@ -150,17 +171,24 @@ instead — same configuration, and it trails the head by about a minute.
 ### Solidified state
 
 ```rust,no_run
-use tronz_provider::{
+use tron_provider::{
     SolidityProvider,
     transport::grpc::TRONGRID_MAINNET_SOLIDITY,
 };
 
-# async fn run() -> tronz_provider::Result<()> {
+# async fn run() -> tron_provider::Result<()> {
 let provider = SolidityProvider::connect(TRONGRID_MAINNET_SOLIDITY).await?;
 let block = provider.get_now_block().await?;
 println!("solidified block: {}", block.number);
 # Ok(()) }
 ```
+
+### Transaction lookups
+
+Transaction lookups by ID, account history, and pending-pool queries return a
+`Transaction` with the signatures and execution results reported by the node.
+Use `SignedTransaction::try_from(transaction)` before submitting a queried
+transaction to `broadcast`.
 
 ### Multisig
 
@@ -170,9 +198,9 @@ at the unsigned transaction so more than one key can sign it. Add
 than to the account's owner permission.
 
 ```rust,no_run
-use tronz_provider::{ProviderBuilder, TronProvider};
-use tronz_provider::transport::grpc::TRONGRID_MAINNET;
-use tronz_provider::types::SignedTransaction;
+use tron_provider::{ProviderBuilder, TronProvider};
+use tron_provider::transport::grpc::TRONGRID_MAINNET;
+use tron_provider::types::SignedTransaction;
 use tronz_signer::{LocalSigner, TronNetworkWallet, TronWallet};
 
 # async fn run(
@@ -180,7 +208,7 @@ use tronz_signer::{LocalSigner, TronNetworkWallet, TronWallet};
 #     key_b: &str,
 #     multisig_account: tronz_primitives::Address,
 #     to: tronz_primitives::Address,
-# ) -> tronz_provider::Result<()> {
+# ) -> tron_provider::Result<()> {
 let a = LocalSigner::from_hex(key_a).unwrap();
 let b = LocalSigner::from_hex(key_b).unwrap();
 let mut wallet = TronWallet::new(a.clone());
@@ -200,7 +228,7 @@ let raw = provider
 
 let keys = [a.address(), b.address()];
 let signatures = wallet.sign_hash_with_many(&keys, &raw.tx_id()).await.unwrap();
-let signed = SignedTransaction { raw, signatures };
+let signed = SignedTransaction::new(raw, signatures).map_err(tron_provider::ProviderError::local_usage)?;
 
 // Confirm the signatures reach the threshold before spending bandwidth on them.
 let weight = provider.get_transaction_sign_weight(&signed).await?;
@@ -248,7 +276,7 @@ to a live node; the replay tests are no-ops until the fixtures are committed.
 ```bash
 TRONZ_CAPTURE_URL=http://<host>:50051 \
   TRONZ_TX_SUCCESS=<txid_hex> TRONZ_TX_REVERTED=<txid_hex> \
-  cargo test -p tronz-provider --all-features \
+  cargo test -p tron-provider --all-features \
     -- --ignored transport::grpc::capture --nocapture
 git add crates/provider/src/transport/grpc/fixtures/*.bin
 ```

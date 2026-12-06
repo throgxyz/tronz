@@ -9,14 +9,14 @@ use tronz_primitives::{Address, ResourceCode, Trx, TxId};
 use crate::{
     Result,
     error::ProviderError,
-    provider::{ContractReadProvider, pending::PendingTransactionError},
+    provider::{ContractReadProvider, contract_map, pending::PendingTransactionError},
     transport::{
         DynSolidityTransport, SolidityTransport,
         grpc::{RetryConfig, SolidityGrpcTransport, SolidityGrpcTransportBuilder},
     },
     types::{
         AccountInfo, BlockInfo, ConstantCallResult, DelegatedResource, DelegatedResourceIndex,
-        SignedTransaction, TransactionInfo, TriggerSmartContract, WitnessInfo,
+        Transaction, TransactionInfo, TriggerSmartContract, WitnessInfo,
     },
 };
 
@@ -34,20 +34,47 @@ pub struct SolidityProvider {
 
 #[async_trait]
 impl ContractReadProvider for SolidityProvider {
-    async fn call_contract(&self, params: TriggerSmartContract) -> Result<ConstantCallResult> {
-        SolidityProvider::trigger_constant_contract(self, params).await
+    async fn call_contract(
+        &self,
+        params: TriggerSmartContract,
+    ) -> tronz_contract::Result<ConstantCallResult> {
+        SolidityProvider::trigger_constant_contract(self, params)
+            .await
+            .map_err(contract_map::to_contract_error)
     }
 
-    async fn estimate_contract_energy(&self, params: TriggerSmartContract) -> Result<i64> {
-        SolidityProvider::estimate_energy(self, params).await
+    async fn estimate_contract_energy(
+        &self,
+        params: TriggerSmartContract,
+    ) -> tronz_contract::Result<i64> {
+        SolidityProvider::estimate_energy(self, params)
+            .await
+            .map_err(contract_map::to_contract_error)
     }
 
-    async fn transaction_info(&self, tx_id: TxId) -> Result<Option<TransactionInfo>> {
-        SolidityProvider::get_transaction_info(self, tx_id).await
+    async fn transaction_info(
+        &self,
+        tx_id: TxId,
+    ) -> tronz_contract::Result<Option<TransactionInfo>> {
+        SolidityProvider::get_transaction_info(self, tx_id)
+            .await
+            .map_err(contract_map::to_contract_error)
     }
 
-    async fn transaction_infos_by_block(&self, block_num: i64) -> Result<Vec<TransactionInfo>> {
-        SolidityProvider::get_transaction_info_by_block_num(self, block_num).await
+    async fn transaction_infos_by_block(
+        &self,
+        block_num: i64,
+    ) -> tronz_contract::Result<Vec<TransactionInfo>> {
+        SolidityProvider::get_transaction_info_by_block_num(self, block_num)
+            .await
+            .map_err(contract_map::to_contract_error)
+    }
+
+    async fn latest_block_number(&self) -> tronz_contract::Result<i64> {
+        self.get_now_block()
+            .await
+            .map(|block| block.number)
+            .map_err(contract_map::to_contract_error)
     }
 }
 
@@ -82,9 +109,12 @@ impl SolidityProvider {
         self.inner.get_account(address).await.map_err(ProviderError::transport)
     }
 
-    /// Fetch a transaction by id from solidified state, or `None` if it has not
-    /// solidified.
-    pub async fn get_transaction(&self, tx_id: TxId) -> Result<Option<SignedTransaction>> {
+    /// Fetch a transaction by ID from solidified state, including any execution
+    /// results returned by the node.
+    ///
+    /// Returns `None` if the node has no matching solidified transaction. Use
+    /// [`Self::get_transaction_info`] for the solidified receipt.
+    pub async fn get_transaction(&self, tx_id: TxId) -> Result<Option<Transaction>> {
         self.inner.get_transaction_by_id(tx_id).await.map_err(ProviderError::transport)
     }
 

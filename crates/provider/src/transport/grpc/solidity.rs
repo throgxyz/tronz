@@ -10,7 +10,7 @@ use crate::{
     transport::SolidityTransport,
     types::{
         AccountInfo, BlockInfo, ConstantCallResult, DelegatedResource, DelegatedResourceIndex,
-        SignedTransaction, TransactionInfo, TriggerSmartContract, WitnessInfo,
+        ReceiptConfirmation, Transaction, TransactionInfo, TriggerSmartContract, WitnessInfo,
     },
 };
 
@@ -163,19 +163,17 @@ impl SolidityTransport for SolidityGrpcTransport {
         Ok(codec::account_from_proto(account, address)?)
     }
 
-    async fn get_transaction_by_id(
-        &self,
-        tx_id: TxId,
-    ) -> TransportResult<Option<SignedTransaction>> {
+    async fn get_transaction_by_id(&self, tx_id: TxId) -> TransportResult<Option<Transaction>> {
         let req = proto::BytesMessage { value: tx_id.as_slice().to_vec() };
         let tx = solidity_unary!(self, get_transaction_by_id, req)?;
-        Ok(codec::signed_tx_lookup(tx, tx_id.as_slice())?)
+        Ok(codec::transaction_lookup(tx, tx_id.as_slice())?)
     }
 
     async fn get_transaction_info(&self, tx_id: TxId) -> TransportResult<Option<TransactionInfo>> {
         let req = proto::BytesMessage { value: tx_id.as_slice().to_vec() };
         let info = solidity_unary!(self, get_transaction_info_by_id, req)?;
-        Ok(codec::transaction_info_from_proto(info)?)
+        Ok(codec::transaction_info_lookup(info, tx_id)?
+            .map(|receipt| receipt.with_confirmation(ReceiptConfirmation::Solidified)))
     }
 
     async fn get_transaction_info_by_block_num(
@@ -187,6 +185,9 @@ impl SolidityTransport for SolidityGrpcTransport {
         list.transaction_info
             .into_iter()
             .filter_map(|info| codec::transaction_info_from_proto(info).transpose())
+            .map(|receipt| {
+                receipt.map(|info| info.with_confirmation(ReceiptConfirmation::Solidified))
+            })
             .collect::<Result<_, _>>()
             .map_err(Into::into)
     }

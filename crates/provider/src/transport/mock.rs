@@ -12,7 +12,7 @@
 //! queued or the type does not match).
 //!
 //! ```
-//! # use tronz_provider::transport::{TronTransport, mock::MockTransport};
+//! # use tron_provider::transport::{TronTransport, mock::MockTransport};
 //! # tokio_test_block(async {
 //! let mock = MockTransport::new();
 //! mock.push_ok::<u64>("get_memo_fee", 1_000_000);
@@ -44,11 +44,11 @@ use crate::{
         MarketSellAssetContract, NodeAddress, NodeInfo, ParticipateAssetIssueContract,
         ProposalApproveContract, ProposalCreateContract, ProposalDeleteContract, ProposalInfo,
         RawTransaction, SetAccountIdContract, SignWeight, SignedTransaction, SmartContractInfo,
-        TransactionInfo, TransferAssetContract, TransferContract, TriggerSmartContract,
-        UnDelegateResourceContract, UnfreezeAssetContract, UnfreezeBalanceV1Contract,
-        UnfreezeBalanceV2Contract, UpdateAccountContract, UpdateAssetContract,
-        UpdateBrokerageContract, UpdateEnergyLimitContract, UpdateSettingContract,
-        UpdateWitnessContract, VoteWitnessContract, WithdrawBalanceContract,
+        Transaction, TransactionInfo, TransferAssetContract, TransferContract,
+        TriggerSmartContract, UnDelegateResourceContract, UnfreezeAssetContract,
+        UnfreezeBalanceV1Contract, UnfreezeBalanceV2Contract, UpdateAccountContract,
+        UpdateAssetContract, UpdateBrokerageContract, UpdateEnergyLimitContract,
+        UpdateSettingContract, UpdateWitnessContract, VoteWitnessContract, WithdrawBalanceContract,
         WithdrawExpireUnfreezeContract, WitnessInfo,
     },
 };
@@ -162,7 +162,7 @@ mock_transport! {
         fn get_account(&self, address: Address) -> AccountInfo;
         fn get_account_resource(&self, address: Address) -> AccountResource;
         fn broadcast_transaction(&self, tx: &SignedTransaction) -> ();
-        fn get_transaction_by_id(&self, tx_id: TxId) -> Option<SignedTransaction>;
+        fn get_transaction_by_id(&self, tx_id: TxId) -> Option<Transaction>;
         fn get_transaction_info(&self, tx_id: TxId) -> Option<TransactionInfo>;
         fn trigger_smart_contract(&self, params: TriggerSmartContract) -> RawTransaction;
         fn trigger_constant_contract(&self, params: TriggerSmartContract) -> ConstantCallResult;
@@ -228,12 +228,12 @@ mock_transport! {
         fn get_blocks_by_latest_num(&self, count: i64) -> Vec<BlockInfo>;
         fn get_blocks_by_limit(&self, start: i64, end: i64) -> Vec<BlockInfo>;
         fn get_transaction_count_by_block_num(&self, block_num: i64) -> u64;
-        fn get_transactions_from(&self, address: Address, offset: i64, limit: i64) -> Vec<RawTransaction>;
-        fn get_transactions_to(&self, address: Address, offset: i64, limit: i64) -> Vec<RawTransaction>;
+        fn get_transactions_from(&self, address: Address, offset: i64, limit: i64) -> Vec<Transaction>;
+        fn get_transactions_to(&self, address: Address, offset: i64, limit: i64) -> Vec<Transaction>;
         fn get_transaction_info_by_block_num(&self, block_num: i64) -> Vec<TransactionInfo>;
         fn get_pending_size(&self) -> u64;
-        fn get_transaction_from_pending(&self, tx_id: TxId) -> RawTransaction;
-        fn get_pending_transactions(&self) -> Vec<RawTransaction>;
+        fn get_transaction_from_pending(&self, tx_id: TxId) -> Transaction;
+        fn get_pending_transactions(&self) -> Vec<Transaction>;
         fn get_transaction_sign_weight(&self, tx: &SignedTransaction) -> SignWeight;
         fn get_transaction_approved_list(&self, tx: &SignedTransaction) -> Vec<Address>;
         fn get_account_net(&self, address: Address) -> AccountNet;
@@ -299,7 +299,7 @@ mock_transport! {
         fn get_now_block(&self) -> BlockInfo;
         fn get_block_by_number(&self, num: i64) -> Option<BlockInfo>;
         fn get_account(&self, address: Address) -> AccountInfo;
-        fn get_transaction_by_id(&self, tx_id: TxId) -> Option<SignedTransaction>;
+        fn get_transaction_by_id(&self, tx_id: TxId) -> Option<Transaction>;
         fn get_transaction_info(&self, tx_id: TxId) -> Option<TransactionInfo>;
         fn get_transaction_info_by_block_num(&self, block_num: i64) -> Vec<TransactionInfo>;
         fn get_transaction_count_by_block_num(&self, block_num: i64) -> u64;

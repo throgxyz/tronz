@@ -14,18 +14,21 @@ pub mod layers;
 pub mod transport;
 mod type_aliases;
 
-/// TRON's domain model, defined by [`tronz-rpc-types`] and re-exported here so
-/// that a provider is the only dependency needed to use it.
+/// TRON domain types re-exported from [`tron-rpc-types`].
 ///
-/// [`tronz-rpc-types`]: tronz_rpc_types
+/// [`tron-rpc-types`]: tronz_rpc_types
 pub mod types {
     pub use tronz_rpc_types::{ResponseError, types::*};
 }
 
+mod contract_forward;
 mod error;
 pub use error::{
     ProviderError, Result, RpcError, RpcStatusCode, TransportErrorKind, TransportResult,
 };
+/// Primitive types named by [`impl_contract_read_forward`]. Not a public API.
+#[doc(hidden)]
+pub use tronz_primitives as __primitives;
 /// Backward-compatible alias — prefer [`ProviderError`] in new code.
 pub type Error = ProviderError;
 
@@ -34,8 +37,9 @@ pub use ext::{GovernanceApi, Trc10Api, WitnessApi};
 pub use fillers::{HasSigner, WalletFiller};
 pub use layers::{ProviderLayer, Stack};
 pub use provider::{
-    ContractReadProvider, DynProvider, FilledProvider, PendingTransaction, PendingTransactionError,
-    ProviderBuilder, RootProvider, SolidityProvider, SolidityProviderBuilder, TronProvider,
+    ContractError, ContractReadProvider, ContractWriteProvider, DynProvider, FilledProvider,
+    PendingContractTx, PendingTransaction, PendingTransactionError, ProviderBuilder,
+    ResourcePreflight, RootProvider, SolidityProvider, SolidityProviderBuilder, TronProvider,
 };
 pub use transport::{DynSolidityTransport, DynTransport, SolidityTransport, TronTransport};
 pub use type_aliases::*;

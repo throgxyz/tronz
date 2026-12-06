@@ -3396,7 +3396,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -3720,62 +3720,36 @@ dependencies = [
 ]
 
 [[package]]
-name = "tronz"
-version = "0.5.2"
-dependencies = [
- "anyhow",
- "hex",
- "tokio",
- "tronz-abi",
- "tronz-contract",
- "tronz-primitives",
- "tronz-provider",
- "tronz-rpc-types",
- "tronz-signer",
- "tronz-signer-aws",
-]
-
-[[package]]
-name = "tronz-abi"
-version = "0.5.2"
+name = "tron-abi"
+version = "0.6.0"
 dependencies = [
  "alloy-json-abi",
- "serde",
- "serde_json",
  "thiserror 2.0.20",
 ]
 
 [[package]]
-name = "tronz-codegen"
-version = "0.0.0"
-dependencies = [
- "prost-build",
- "tonic-prost-build",
-]
-
-[[package]]
-name = "tronz-contract"
-version = "0.5.2"
+name = "tron-contract"
+version = "0.6.0"
 dependencies = [
  "alloy-dyn-abi",
  "alloy-json-abi",
  "alloy-primitives",
  "alloy-sol-macro",
  "alloy-sol-types",
+ "async-trait",
+ "auto_impl",
  "futures",
- "hex",
  "thiserror 2.0.20",
  "tokio",
- "tronz-abi",
- "tronz-primitives",
- "tronz-provider",
- "tronz-signer",
- "tronz-sol-macro",
+ "tron-abi",
+ "tron-primitives",
+ "tron-rpc-types",
+ "tron-sol-macro",
 ]
 
 [[package]]
-name = "tronz-primitives"
-version = "0.5.2"
+name = "tron-primitives"
+version = "0.6.0"
 dependencies = [
  "alloy-primitives",
  "bs58",
@@ -3786,8 +3760,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "tronz-provider"
-version = "0.5.2"
+name = "tron-provider"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "auto_impl",
@@ -3800,14 +3774,15 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tracing",
- "tronz-primitives",
- "tronz-provider-test-support",
- "tronz-rpc-types",
- "tronz-signer",
+ "tron-contract",
+ "tron-primitives",
+ "tron-provider-test-support",
+ "tron-rpc-types",
+ "tron-signer",
 ]
 
 [[package]]
-name = "tronz-provider-test-support"
+name = "tron-provider-test-support"
 version = "0.0.0"
 dependencies = [
  "prost",
@@ -3820,8 +3795,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "tronz-rpc-types"
-version = "0.5.2"
+name = "tron-rpc-types"
+version = "0.6.0"
 dependencies = [
  "hex",
  "prost",
@@ -3829,17 +3804,16 @@ dependencies = [
  "sha2 0.11.0",
  "thiserror 2.0.20",
  "tracing",
- "tronz-abi",
- "tronz-primitives",
+ "tron-abi",
+ "tron-primitives",
 ]
 
 [[package]]
-name = "tronz-signer"
-version = "0.5.2"
+name = "tron-signer"
+version = "0.6.0"
 dependencies = [
  "aes",
  "alloy-dyn-abi",
- "alloy-primitives",
  "alloy-sol-types",
  "async-trait",
  "auto_impl",
@@ -3855,17 +3829,15 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "sha3 0.12.0",
- "tempfile",
  "thiserror 2.0.20",
- "tokio",
- "tronz-primitives",
+ "tron-primitives",
  "uuid",
  "zeroize",
 ]
 
 [[package]]
-name = "tronz-signer-aws"
-version = "0.5.2"
+name = "tron-signer-aws"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -3876,19 +3848,43 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tracing",
- "tronz-primitives",
- "tronz-signer",
+ "tron-primitives",
+ "tron-signer",
 ]
 
 [[package]]
-name = "tronz-sol-macro"
-version = "0.5.2"
+name = "tron-sol-macro"
+version = "0.6.0"
 dependencies = [
  "alloy-json-abi",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
  "syn-solidity",
+]
+
+[[package]]
+name = "tronz"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "tokio",
+ "tron-abi",
+ "tron-contract",
+ "tron-primitives",
+ "tron-provider",
+ "tron-rpc-types",
+ "tron-signer",
+ "tron-signer-aws",
+]
+
+[[package]]
+name = "tronz-codegen"
+version = "0.0.0"
+dependencies = [
+ "prost-build",
+ "tonic-prost-build",
 ]
 
 [[package]]
