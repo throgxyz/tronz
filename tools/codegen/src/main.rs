@@ -2,8 +2,8 @@
 //!
 //! `cargo codegen` uses the schema in the sibling `tron-core` checkout to
 //! regenerate its protobuf messages and the gRPC clients in `tron-provider`.
-//! Code generation and the gRPC test server require `protoc`. Production builds
-//! use the committed bindings.
+//! This command requires `protoc`. Builds and tests use the committed client
+//! bindings and the published protobuf message types.
 
 use std::{
     error::Error,

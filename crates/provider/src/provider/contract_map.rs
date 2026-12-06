@@ -1,4 +1,4 @@
-//! Map [`ProviderError`](crate::ProviderError) across the contract-trait boundary.
+//! Map [`ProviderError`] across the contract-trait boundary.
 //!
 //! The adapter preserves the transaction ID when a broadcast was not acknowledged.
 
@@ -30,7 +30,7 @@ pub(crate) fn to_contract_error(err: ProviderError) -> ContractError {
 ///
 /// Used where an existing [`crate::TronProvider`] helper, such as energy filling
 /// or resource preflight, calls [`tronz_contract::ContractReadProvider`] and still
-/// returns [`ProviderError`](crate::ProviderError).
+/// returns [`ProviderError`].
 pub(crate) fn provider_error_from_contract(err: ContractError) -> ProviderError {
     match err {
         ContractError::LocalUsage(message) => {

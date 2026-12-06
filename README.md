@@ -49,8 +49,10 @@ and maintenance.
 
 ## Installation
 
+For the `0.6` release series on crates.io:
+
 ```sh
-cargo add tronz
+cargo add tronz@0.6
 ```
 
 Or add it to your `Cargo.toml` manually:
@@ -60,10 +62,14 @@ Or add it to your `Cargo.toml` manually:
 tronz = "0.6"
 ```
 
-If you are trying the examples against this checkout, replace the `tronz`
-version with a `path` to `tronz/crates/tronz` and follow the source setup in
-[CONTRIBUTING.md](CONTRIBUTING.md). The standalone quick-start programs also
-use Tokio and `anyhow`.
+Before the `0.6` release is available, add the SDK from a local checkout. For
+an application next to the `tronz` repository, run this from the application directory.
+
+```sh
+cargo add --path ../tronz/crates/tronz
+```
+
+The standalone quick-start programs also use Tokio and `anyhow`.
 
 ```sh
 cargo add tokio --features macros,rt-multi-thread
@@ -102,6 +108,9 @@ async fn main() -> anyhow::Result<()> {
 
 ### Send TRX
 
+Set `TRON_PRIVATE_KEY` to a funded Nile testnet key and `TRON_RECIPIENT` to the
+recipient's TRON address.
+
 ```rust,no_run
 use tronz::{LocalSigner, ProviderBuilder, TronProvider, Trx, TRONGRID_NILE};
 
@@ -122,8 +131,8 @@ async fn main() -> anyhow::Result<()> {
         .send()
         .await?;
 
-    let receipt = pending.get_receipt().await?;
-    println!("confirmed in block #{}", receipt.block_number);
+    let receipt = pending.require_success().get_receipt().await?;
+    println!("included in block #{}", receipt.block_number);
     Ok(())
 }
 ```
@@ -384,7 +393,7 @@ println!("solidified in block #{}", receipt.block_number);
 
 ## Crates
 
-For a source build, check out the pinned `tron-core` revision alongside this repository. See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup commands.
+Source builds resolve the shared `tron-core` packages from crates.io. See [CONTRIBUTING.md](CONTRIBUTING.md) for build and protobuf generation commands.
 
 | Crate | Description |
 |---|---|

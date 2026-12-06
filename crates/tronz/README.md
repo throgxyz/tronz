@@ -4,10 +4,10 @@
 
 ## Installation
 
-Add the `tronz` crate:
+For the `0.6` release series on crates.io:
 
 ```sh
-cargo add tronz
+cargo add tronz@0.6
 ```
 
 Or in your `Cargo.toml`:
@@ -15,6 +15,9 @@ Or in your `Cargo.toml`:
 ```toml
 tronz = "0.6"
 ```
+
+Before the release is available, use `cargo add --path ../tronz/crates/tronz`
+from an application next to the `tronz` repository.
 
 The default features include the TLS-enabled gRPC provider, contract bindings,
 and local signing. The `full` feature adds mnemonic, keystore, and TIP-712 signing support.
@@ -38,6 +41,9 @@ println!("Latest block: {} ({}ms)", block.number, block.timestamp);
 ```
 
 ### Sending TRX
+
+Set `TRON_PRIVATE_KEY` to a funded Nile testnet key and `TRON_RECIPIENT` to the
+recipient's TRON address.
 
 ```rust,no_run
 use tronz::{LocalSigner, ProviderBuilder, TronProvider, TRONGRID_NILE, parse_trx};
@@ -89,11 +95,13 @@ println!("solidified in block {}", receipt.block_number);
 
 ### Type-safe contract bindings
 
-`tron_sol!` turns a Solidity interface into typed call and event builders. The
+Enable `contract` to use `tron_sol!` for typed call and event builders. The
 generated code resolves everything through this crate, so no Alloy dependency
 has to be added alongside it.
 
 ```rust,no_run
+# #[cfg(feature = "contract")]
+# mod contract_example {
 use tronz::{ProviderBuilder, TRONGRID_MAINNET, primitives::Address};
 
 tronz::tron_sol! {
@@ -112,6 +120,7 @@ async fn example() -> Result<(), Box<dyn std::error::Error>> {
     println!("balance: {balance}");
     Ok(())
 }
+# }
 # fn main() {}
 ```
 

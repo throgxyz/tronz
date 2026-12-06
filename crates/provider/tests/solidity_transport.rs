@@ -192,7 +192,7 @@ async fn decodes_count_constant_call_and_estimate() {
     let (addr, handle) = spawn().await;
     handle.push_transaction_count(Ok(pb::NumberMessage { num: 5 }));
     handle.push_constant(Ok(pb::TransactionExtention {
-        constant_result: vec![vec![0xde, 0xad, 0xbe, 0xef]],
+        constant_result: vec![prost::bytes::Bytes::from_static(&[0xde, 0xad, 0xbe, 0xef])],
         result: Some(pb::Return { result: true, ..Default::default() }),
         ..Default::default()
     }));

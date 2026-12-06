@@ -8,7 +8,7 @@ edition      = { workspace = true }
 rust-version = { workspace = true }
 license      = { workspace = true }
 repository   = { workspace = true }
-readme       = { workspace = true }
+readme       = "README.md"
 
 [package.metadata.docs.rs]
 all-features = true
@@ -18,6 +18,9 @@ rustdoc-args = ["--cfg", "docsrs", "-Zunstable-options", "--generate-link-to-def
 # Create one workspace release tag; all other crates inherit `tag = false`.
 tag      = true
 tag-name = "v{{version}}"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tronz_workspace_docs)"] }
 
 [dependencies]
 tronz-primitives = { workspace = true }
@@ -34,6 +37,10 @@ tron-signer-aws  = { workspace = true, optional = true }
 anyhow = "1"
 hex     = { workspace = true }
 tokio  = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[[test]]
+name = "local_node"
+required-features = ["contract"]
 
 [features]
 default = ["provider-grpc-tls", "contract", "signer-local"]

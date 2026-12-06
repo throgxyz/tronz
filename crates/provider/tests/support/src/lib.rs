@@ -12,9 +12,10 @@ use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status, transport::Server};
 
-/// Generated protobuf types.
+/// Protocol messages and the test server routes.
 pub mod pb {
-    tonic::include_proto!("protocol");
+    pub use tron_rpc_types::proto::*;
+    tonic::include_proto!("protocol.WalletSolidity");
 }
 
 use pb::{

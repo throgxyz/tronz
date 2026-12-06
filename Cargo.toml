@@ -15,14 +15,14 @@ readme       = "README.md"
 
 [workspace.dependencies]
 # internal
-tronz-primitives  = { package = "tron-primitives", path = "../tron-core/crates/primitives", version = "0.6.0", default-features = false }
-tronz-abi         = { package = "tron-abi", path = "../tron-core/crates/abi", version = "0.6.0", default-features = false }
-tronz-signer      = { package = "tron-signer", path = "../tron-core/crates/signer", version = "0.6.0", default-features = false }
+tronz-primitives  = { package = "tron-primitives", version = "0.6.0", default-features = false }
+tronz-abi         = { package = "tron-abi", version = "0.6.0", default-features = false }
+tronz-signer      = { package = "tron-signer", version = "0.6.0", default-features = false }
 tron-signer-aws   = { path = "crates/signer-aws", version = "0.6.0", default-features = false }
-tronz-rpc-types   = { package = "tron-rpc-types", path = "../tron-core/crates/rpc-types", version = "0.6.0", default-features = false }
+tronz-rpc-types   = { package = "tron-rpc-types", version = "0.6.0", default-features = false }
 tron-provider    = { path = "crates/provider", version = "0.6.0", default-features = false }
-tronz-contract    = { package = "tron-contract", path = "../tron-core/crates/contract", version = "0.6.0", default-features = false }
-tronz-sol-macro   = { package = "tron-sol-macro", path = "../tron-core/crates/sol-macro", version = "0.6.0" }
+tronz-contract    = { package = "tron-contract", version = "0.6.0", default-features = false }
+tronz-sol-macro   = { package = "tron-sol-macro", version = "0.6.0" }
 
 # alloy (reused directly)
 alloy-primitives = { version = "1", default-features = false, features = ["std", "serde"] }

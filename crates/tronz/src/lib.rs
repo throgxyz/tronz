@@ -1,8 +1,14 @@
 #![doc = include_str!("../README.md")]
 #![cfg_attr(not(test), warn(unused_crate_dependencies))]
-// Compile workspace README examples only when their required features are enabled.
+// The workspace README is only available in a source checkout.
 #![cfg_attr(
-    all(doctest, feature = "signer-mnemonic", feature = "signer-keystore"),
+    all(
+        doctest,
+        tronz_workspace_docs,
+        feature = "contract",
+        feature = "signer-mnemonic",
+        feature = "signer-keystore"
+    ),
     doc = include_str!("../../../README.md")
 )]
 #![cfg_attr(docsrs, feature(doc_cfg))]

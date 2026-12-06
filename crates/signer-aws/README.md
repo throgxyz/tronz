@@ -84,7 +84,7 @@ A live integration test is included but gated behind `#[ignore]`. Set
 `AWS_KEY_ID` and provide valid credentials, then run:
 
 ```sh
-AWS_KEY_ID=<key-id> cargo test -p tron-signer-aws -- --ignored
+cargo test -p tron-signer-aws -- --ignored
 ```
 
 ## License

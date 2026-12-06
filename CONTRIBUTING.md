@@ -5,20 +5,26 @@ Thank you for your interest in contributing!
 ## Getting started
 
 1. Fork the repository and clone it locally.
-2. From the `tronz` checkout, fetch the pinned `tron-core` revision into a sibling checkout.
+2. Install a recent stable Rust toolchain (`rustup update stable`).
+3. Build and test the workspace. Cargo downloads the `tron-core` packages from crates.io.
+
+```bash
+cargo build --workspace --locked
+cargo test --workspace --locked
+```
+
+### Regenerating protobuf bindings
+
+Install `protoc` and check out the schema revision recorded in `tron-core.rev`.
+From the `tronz` checkout:
 
 ```bash
 git clone https://github.com/throgxyz/tron-core.git ../tron-core
 git -C ../tron-core checkout --detach "$(cat tron-core.rev)"
+cargo codegen --check
 ```
 
-3. Install a recent stable Rust toolchain (`rustup update stable`). Install `protoc` for the gRPC transport tests and `cargo codegen`.
-4. Build and test the workspace.
-
-```bash
-cargo build --workspace
-cargo test  --workspace
-```
+Run `cargo codegen` to regenerate the bindings after a schema change.
 
 ### TRE integration tests
 
