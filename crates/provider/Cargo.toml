@@ -1,6 +1,6 @@
 [package]
-name         = "tronz-provider"
-description  = "gRPC transports and high-level providers for the tronz SDK."
+name         = "tron-provider"
+description  = "gRPC transports and high-level providers for TRON nodes."
 keywords     = ["tron", "blockchain", "grpc", "cryptocurrency", "provider"]
 categories   = ["cryptography::cryptocurrencies", "network-programming", "api-bindings", "asynchronous"]
 version      = { workspace = true }
@@ -19,6 +19,7 @@ auto_impl        = { workspace = true }
 tronz-primitives = { workspace = true }
 tronz-signer     = { workspace = true }
 tronz-rpc-types  = { workspace = true }
+tronz-contract   = { workspace = true, features = ["provider"] }
 
 prost       = { workspace = true }
 tonic       = { workspace = true }
@@ -44,6 +45,6 @@ tronz-rpc-types  = { workspace = true, features = ["test-utils"] }
 # A test helper builds a `transaction::Contract`, whose `parameter` is an `Any`.
 prost-types = { workspace = true }
 tronz-signer     = { workspace = true }
-tronz-provider-test-support = { path = "tests/support" }
+tron-provider-test-support = { path = "tests/support" }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time"] }
 tonic = { workspace = true }

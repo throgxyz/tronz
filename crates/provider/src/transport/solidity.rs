@@ -10,7 +10,7 @@ use crate::{
     error::TransportResult,
     types::{
         AccountInfo, BlockInfo, ConstantCallResult, DelegatedResource, DelegatedResourceIndex,
-        SignedTransaction, TransactionInfo, TriggerSmartContract, WitnessInfo,
+        Transaction, TransactionInfo, TriggerSmartContract, WitnessInfo,
     },
 };
 
@@ -34,10 +34,7 @@ pub trait SolidityTransport: Send + Sync + 'static + super::private::Sealed {
     async fn get_account(&self, address: Address) -> TransportResult<AccountInfo>;
 
     /// Fetch a transaction by id from solidified state.
-    async fn get_transaction_by_id(
-        &self,
-        tx_id: TxId,
-    ) -> TransportResult<Option<SignedTransaction>>;
+    async fn get_transaction_by_id(&self, tx_id: TxId) -> TransportResult<Option<Transaction>>;
 
     /// Fetch a transaction's receipt from solidified state.
     ///

@@ -19,7 +19,7 @@ pub(crate) async fn send_and_validate_signed_transfers(ctx: &TreTestContext) -> 
 }
 
 async fn send_and_wait_for_solidification(ctx: &TreTestContext) -> Result<TransactionInfo> {
-    let before = ctx.genesis_provider.get_account(ctx.recipient_account).await?.balance;
+    let before = ctx.genesis_provider.get_account(ctx.recipient_account).await?.balance();
     let pending = ctx
         .genesis_provider
         .send_trx()
@@ -33,11 +33,11 @@ async fn send_and_wait_for_solidification(ctx: &TreTestContext) -> Result<Transa
     assert_eq!(solidified_receipt.tx_id, receipt.tx_id);
     assert!(ctx.solidity_provider.get_transaction(receipt.tx_id).await?.is_some());
     assert!(
-        ctx.solidity_provider.get_account(ctx.recipient_account).await?.balance
+        ctx.solidity_provider.get_account(ctx.recipient_account).await?.balance()
             >= before + TRANSFER_AMOUNT
     );
     assert_eq!(
-        ctx.genesis_provider.get_account(ctx.recipient_account).await?.balance,
+        ctx.genesis_provider.get_account(ctx.recipient_account).await?.balance(),
         before + TRANSFER_AMOUNT
     );
     Ok(receipt)
@@ -61,7 +61,7 @@ async fn sign_and_broadcast(ctx: &TreTestContext) -> Result<()> {
         .build()
         .await?;
     let signature = ctx.genesis_signer.sign_hash(&raw.tx_id()).await?;
-    let signed = SignedTransaction { raw, signatures: vec![signature] };
+    let signed = SignedTransaction::new(raw, vec![signature])?;
     assert!(ctx.genesis_provider.estimate_bandwidth(&signed) > 0);
     let sign_weight = ctx.genesis_provider.get_transaction_sign_weight(&signed).await?;
     assert!(sign_weight.current_weight >= sign_weight.required_weight);
@@ -87,7 +87,7 @@ async fn reject_unauthorized_signature(ctx: &TreTestContext) -> Result<()> {
         .build()
         .await?;
     let wrong_signature = ctx.secondary_signer.sign_hash(&raw.tx_id()).await?;
-    let wrongly_signed = SignedTransaction { raw, signatures: vec![wrong_signature] };
+    let wrongly_signed = SignedTransaction::new(raw, vec![wrong_signature])?;
     let sign_weight = ctx.genesis_provider.get_transaction_sign_weight(&wrongly_signed).await?;
     assert!(sign_weight.current_weight < sign_weight.required_weight);
     assert!(

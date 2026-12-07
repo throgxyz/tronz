@@ -19,8 +19,8 @@ use crate::{
 /// # Example
 ///
 /// ```no_run
-/// use tronz_provider::ext::ExchangeApi;
-/// # async fn run(provider: impl tronz_provider::TronProvider) -> tronz_provider::Result<()> {
+/// use tron_provider::ext::ExchangeApi;
+/// # async fn run(provider: impl tron_provider::TronProvider) -> tron_provider::Result<()> {
 /// // List all exchanges
 /// let exchanges = provider.list_exchanges().await?;
 /// for ex in &exchanges {

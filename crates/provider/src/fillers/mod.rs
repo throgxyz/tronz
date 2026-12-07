@@ -371,17 +371,10 @@ impl EnergyFiller {
             }
         }
 
-        let result = provider.call_contract(call.clone()).await?;
-
-        // The energy burned up to a revert is not what a working call would cost, and
-        // a call that reverts read-only is unlikely to be worth funding.
-        if let Some(reason) = result.revert_reason {
-            return Err(crate::Error::NodeError(format!(
-                "the call reverts read-only, so its energy cannot be estimated: {reason}"
-            )));
-        }
-
-        Ok(result.energy_used)
+        provider
+            .estimate_energy_via_constant_call(call.clone())
+            .await
+            .map_err(crate::provider::contract_map::provider_error_from_contract)
     }
 
     /// What the call would cost.
@@ -695,7 +688,7 @@ mod tests {
                 contract_address: addr(2),
                 call_value: Trx::ZERO,
                 data: Default::default(),
-                call_token_value: Trx::ZERO,
+                call_token_value: tronz_primitives::Trc10Amount::ZERO,
                 token_id: 0,
             }),
         );
@@ -714,7 +707,7 @@ mod tests {
                 contract_address: addr(2),
                 call_value: Trx::ZERO,
                 data: Default::default(),
-                call_token_value: Trx::ZERO,
+                call_token_value: tronz_primitives::Trc10Amount::ZERO,
                 token_id: 0,
             }))
             .with_fee_limit(existing);
@@ -863,7 +856,7 @@ mod tests {
                 contract_address: addr(2),
                 call_value: Trx::ZERO,
                 data: Default::default(),
-                call_token_value: Trx::ZERO,
+                call_token_value: tronz_primitives::Trc10Amount::ZERO,
                 token_id: 0,
             },
         ));
@@ -906,7 +899,7 @@ mod tests {
                 contract_address: addr(2),
                 call_value: Trx::ZERO,
                 data: Default::default(),
-                call_token_value: Trx::ZERO,
+                call_token_value: tronz_primitives::Trc10Amount::ZERO,
                 token_id: 0,
             },
         ))

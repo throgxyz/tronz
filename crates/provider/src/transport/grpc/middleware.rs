@@ -66,7 +66,7 @@ impl GrpcOutcome<'_> {
 /// };
 ///
 /// use async_trait::async_trait;
-/// use tronz_provider::transport::grpc::{GrpcCall, GrpcMiddleware, GrpcOutcome};
+/// use tron_provider::transport::grpc::{GrpcCall, GrpcMiddleware, GrpcOutcome};
 ///
 /// /// Counts calls and totals the time they take.
 /// #[derive(Default)]
@@ -87,10 +87,10 @@ impl GrpcOutcome<'_> {
 ///     }
 /// }
 ///
-/// # async fn run() -> Result<(), tronz_provider::TransportErrorKind> {
+/// # async fn run() -> Result<(), tron_provider::TransportErrorKind> {
 /// let metrics = Arc::new(Metrics::default());
 ///
-/// let transport = tronz_provider::transport::grpc::GrpcTransport::builder()
+/// let transport = tron_provider::transport::grpc::GrpcTransport::builder()
 ///     .with_middleware(metrics.clone())
 ///     .connect("grpc.trongrid.io:50051")
 ///     .await?;

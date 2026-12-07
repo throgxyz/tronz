@@ -1,5 +1,5 @@
 [package]
-name         = "tronz-signer-aws"
+name         = "tron-signer-aws"
 description  = "AWS KMS signer for the tronz TRON SDK."
 keywords     = ["tron", "blockchain", "kms", "aws", "signer"]
 categories   = ["cryptography::cryptocurrencies", "api-bindings", "asynchronous"]

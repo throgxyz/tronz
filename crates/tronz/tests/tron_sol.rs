@@ -3,7 +3,7 @@
 #![cfg(feature = "contract")]
 
 use tronz::{
-    Address, TronProvider, U256,
+    Address, ContractWriteProvider, TronProvider, U256,
     contract::{SolCall as _, tron_sol},
 };
 
@@ -24,8 +24,17 @@ fn default_path_encodes() {
     assert_eq!(call.abi_encode().len(), 36);
 }
 
+tronz::tron_sol! {
+    JsonToken, r#"[{"type":"function","name":"decimals","inputs":[],"outputs":[{"name":"","type":"uint8"}],"stateMutability":"view"}]"#
+}
+
+#[test]
+fn facade_macro_accepts_json_abi() {
+    assert_eq!(JsonToken::decimalsCall {}.abi_encode(), JsonToken::decimalsCall::SELECTOR);
+}
+
 #[allow(dead_code, clippy::unused_async)]
-async fn _typecheck<P: TronProvider + Clone>(provider: P, addr: Address) {
+async fn _typecheck<P: TronProvider + ContractWriteProvider + Clone>(provider: P, addr: Address) {
     let token = IERC20::new(addr, provider);
     let _: u8 = token.decimals().call().await.unwrap();
     let _: U256 = token.balanceOf(addr).call().await.unwrap();

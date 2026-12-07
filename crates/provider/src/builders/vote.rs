@@ -17,8 +17,8 @@ use crate::{
 /// # Example
 ///
 /// ```no_run
-/// use tronz_provider::TronProvider as _;
-/// # async fn run(provider: impl tronz_provider::TronProvider, sr: tronz_primitives::Address) -> tronz_provider::Result<()> {
+/// use tron_provider::TronProvider as _;
+/// # async fn run(provider: impl tron_provider::TronProvider, sr: tronz_primitives::Address) -> tron_provider::Result<()> {
 /// let pending = provider
 ///     .vote_witness()
 ///     .vote(sr, 100)

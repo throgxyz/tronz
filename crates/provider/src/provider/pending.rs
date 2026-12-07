@@ -32,7 +32,7 @@ pub enum PendingTransactionError {
 
     /// The transaction was confirmed on-chain but execution did not succeed
     /// (e.g. reverted or ran out of energy). Carries the full receipt.
-    #[error("transaction confirmed but execution failed: {:?}", .0.contract_result)]
+    #[error("transaction confirmed but execution failed: {:?}", .0.vm_status())]
     Reverted(Box<TransactionInfo>),
 }
 
@@ -65,7 +65,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 ///
 /// ```no_run
 /// # use core::time::Duration;
-/// # use tronz_provider::{PendingTransaction, PendingTransactionError};
+/// # use tron_provider::{PendingTransaction, PendingTransactionError};
 /// # async fn run(pending: PendingTransaction) -> Result<(), PendingTransactionError> {
 /// let receipt = pending
 ///     .with_poll_interval(Duration::from_secs(1))
@@ -207,6 +207,30 @@ impl PendingTransaction {
     }
 }
 
+#[async_trait::async_trait]
+impl tronz_contract::PendingContractTx for PendingTransaction {
+    fn tx_id(&self) -> TxId {
+        PendingTransaction::tx_id(self)
+    }
+
+    async fn get_receipt(mut self) -> tronz_contract::Result<TransactionInfo> {
+        self.require_success = false;
+        PendingTransaction::get_receipt(self).await.map_err(pending_to_contract)
+    }
+}
+
+fn pending_to_contract(err: PendingTransactionError) -> tronz_contract::ContractError {
+    use tronz_contract::ContractError;
+
+    match err {
+        PendingTransactionError::ConfirmationTimeout { last_error } => {
+            ContractError::ConfirmationTimeout { last_error: last_error.map(|err| err.to_string()) }
+        }
+        PendingTransactionError::Reverted(info) => ContractError::ExecutionFailed(info),
+        PendingTransactionError::Transport(err) => ContractError::from_transport(err.to_string()),
+    }
+}
+
 /// Superseded by the configurable [`PendingTransaction`] above. Each of these
 /// spells out one point in the interval × timeout × success × finality space that
 /// the setters now cover.
@@ -314,6 +338,14 @@ mod tests {
         let handle = pending(vec![]).with_poll_interval(Duration::from_secs(3)).with_attempts(20);
 
         assert_eq!(handle.timeout(), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn the_contract_pending_trait_exposes_the_transaction_id() {
+        let tx_id = TxId::from([9; 32]);
+        let handle = PendingTransaction::new(RootProvider::new(MockTransport::new()), tx_id);
+
+        assert_eq!(tronz_contract::PendingContractTx::tx_id(&handle), tx_id);
     }
 
     #[tokio::test]

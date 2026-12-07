@@ -4,23 +4,23 @@
 //! Run them with:
 //!
 //! ```text
-//! cargo test -p tronz-provider --test integration -- --ignored
+//! cargo test -p tron-provider --test integration -- --ignored
 //! ```
 //!
 //! Write tests additionally need a funded Nile account supplied via env:
 //!
 //! ```text
-//! TRON_TEST_KEY=<64-char-hex> cargo test -p tronz-provider --test integration -- --ignored
+//! TRON_TEST_KEY=<64-char-hex> cargo test -p tron-provider --test integration -- --ignored
 //! ```
 
 use core::time::Duration;
 
-use tronz_primitives::{Address, TxId};
-use tronz_provider::{
+use tron_provider::{
     ProviderBuilder, SolidityProvider, TronProvider,
     ext::Trc10Api as _,
     transport::grpc::{TRONGRID_NILE, TRONGRID_NILE_SOLIDITY},
 };
+use tronz_primitives::{Address, TxId};
 
 // ── Well-known Nile fixtures ──────────────────────────────────────────────────
 
@@ -143,9 +143,9 @@ async fn test_get_account_never_activated_is_not_an_error() {
         .expect("get_account should succeed even for a never-activated address");
 
     assert_eq!(account.address, fresh_addr, "returned address should match the queried address");
-    assert!(!account.is_activated, "fresh address must not be marked as activated");
+    assert!(!account.is_activated(), "fresh address must not be marked as activated");
     assert_eq!(
-        account.balance,
+        account.balance(),
         tronz_primitives::Trx::ZERO,
         "fresh address should have zero TRX balance"
     );
@@ -159,9 +159,9 @@ async fn test_get_account_activated() {
 
     let account = provider.get_account(addr).await.expect("get_account failed");
     assert_eq!(account.address, addr);
-    assert!(account.is_activated, "known active account should be activated");
+    assert!(account.is_activated(), "known active account should be activated");
 
-    eprintln!("Account {} balance: {} TRX", addr, account.balance.as_sun() as f64 / 1_000_000.0);
+    eprintln!("Account {} balance: {} TRX", addr, account.balance().as_sun() as f64 / 1_000_000.0);
 }
 
 // ── Transaction not found ─────────────────────────────────────────────────────
@@ -299,12 +299,12 @@ async fn test_trx_transfer_and_receipt() {
     eprintln!("Solidified: block #{}", solidified.block_number);
 
     let info = pending.get_receipt().await.expect("get_receipt failed");
-    eprintln!("Confirmed: block #{}, energy_used={}", info.block_number, info.energy_usage_total);
+    eprintln!("Confirmed: block #{}, energy_used={}", info.block_number, info.energy_usage_total());
 
     assert_eq!(solidified.tx_id, info.tx_id);
     assert_eq!(
-        info.status,
-        tronz_provider::types::TxStatus::Success,
+        info.status(),
+        tron_provider::types::TxStatus::Success,
         "TRX transfer should succeed"
     );
 }
@@ -315,8 +315,8 @@ async fn test_trx_transfer_and_receipt() {
 #[tokio::test]
 #[ignore = "requires network"]
 async fn test_usdt_balance_of_constant_call() {
+    use tron_provider::types::TriggerSmartContract;
     use tronz_primitives::Trx;
-    use tronz_provider::types::TriggerSmartContract;
 
     let provider = read_provider().await;
 
@@ -334,7 +334,7 @@ async fn test_usdt_balance_of_constant_call() {
         contract_address: contract,
         call_value: Trx::ZERO,
         data: data.into(),
-        call_token_value: Trx::ZERO,
+        call_token_value: tronz_primitives::Trc10Amount::ZERO,
         token_id: 0,
     };
 
@@ -357,8 +357,8 @@ async fn test_usdt_balance_of_constant_call() {
 #[tokio::test]
 #[ignore = "requires network"]
 async fn test_estimate_energy_usdt_transfer() {
+    use tron_provider::types::TriggerSmartContract;
     use tronz_primitives::Trx;
-    use tronz_provider::types::TriggerSmartContract;
 
     let provider = read_provider().await;
 
@@ -378,7 +378,7 @@ async fn test_estimate_energy_usdt_transfer() {
         contract_address: contract,
         call_value: Trx::ZERO,
         data: data.into(),
-        call_token_value: Trx::ZERO,
+        call_token_value: tronz_primitives::Trc10Amount::ZERO,
         token_id: 0,
     };
 

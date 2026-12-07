@@ -1,17 +1,11 @@
-//! Manual, live-node fixture capture for the offline replay tests.
+//! Optional fixture capture from a live gRPC node.
 //!
-//! The replay tests in [`super::codec`] and [`super::light_block`] decode real
-//! protobuf bytes stored under `fixtures/`. This module regenerates those
-//! `.bin` files by talking to a live node. It is `#[ignore]`d and env-gated, so
-//! it never runs in normal CI — run it by hand, then commit the fixtures:
+//! Set `TRONZ_CAPTURE_URL` before running this ignored test. Captured protobuf
+//! messages are written to `src/transport/grpc/fixtures/`.
 //!
 //! ```bash
-//! TRONZ_CAPTURE_URL=http://<host>:50051 \
-//!   TRONZ_TX_SUCCESS=<txid_hex> \
-//!   TRONZ_TX_REVERTED=<txid_hex> \
-//!   cargo test -p tronz-provider --all-features \
-//!     -- --ignored transport::grpc::capture --nocapture
-//! git add crates/provider/src/transport/grpc/fixtures/*.bin
+//! cargo test -p tron-provider --all-features \
+//!   -- --ignored transport::grpc::capture --nocapture
 //! ```
 //!
 //! Env vars:

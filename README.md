@@ -1,6 +1,8 @@
 # Tronz
 
-An idiomatic, async-first Rust SDK for the [TRON](https://tron.network) network — inspired by [alloy](https://github.com/alloy-rs/alloy).
+An async Rust client for the [TRON](https://tron.network) gRPC APIs, inspired by [Alloy](https://github.com/alloy-rs/alloy).
+
+`tron-provider` connects to FullNodes and SolidityNodes over gRPC. The `tronz` crate re-exports shared types, signing APIs, and contract bindings from `tron-core` and offers an optional AWS KMS signer. Use `tronvia` for node HTTP APIs and TronGrid indexer queries.
 
 [![Crates.io](https://img.shields.io/crates/v/tronz.svg)](https://crates.io/crates/tronz)
 [![docs.rs](https://docs.rs/tronz/badge.svg)](https://docs.rs/tronz)
@@ -47,22 +49,38 @@ and maintenance.
 
 ## Installation
 
+For the `0.6` release series on crates.io:
+
 ```sh
-cargo add tronz
+cargo add tronz@0.6
 ```
 
 Or add it to your `Cargo.toml` manually:
 
 ```toml
 [dependencies]
-tronz = "0.5"
+tronz = "0.6"
+```
+
+Before the `0.6` release is available, add the SDK from a local checkout. For
+an application next to the `tronz` repository, run this from the application directory.
+
+```sh
+cargo add --path ../tronz/crates/tronz
+```
+
+The standalone quick-start programs also use Tokio and `anyhow`.
+
+```sh
+cargo add tokio --features macros,rt-multi-thread
+cargo add anyhow
 ```
 
 Optional features:
 
 | Feature | Adds |
 |---|---|
-| `full` | Everything below except `signer-aws`, which needs an AWS account |
+| `full` | Adds mnemonic support, keystores, and TIP-712 signing |
 | `signer-mnemonic` | BIP-39 mnemonic generation + BIP-44 HD derivation (`MnemonicBuilder`) |
 | `signer-keystore` | Web3 Secret Storage V3 encrypt/decrypt (`LocalSigner::encrypt_keystore`, `decrypt_keystore`) |
 | `signer-tip712` | TIP-712 typed-data signing (`TronSigner::sign_typed_data`) — TronWeb `signTypedData`-compatible |
@@ -90,13 +108,16 @@ async fn main() -> anyhow::Result<()> {
 
 ### Send TRX
 
+Set `TRON_PRIVATE_KEY` to a funded Nile testnet key and `TRON_RECIPIENT` to the
+recipient's TRON address.
+
 ```rust,no_run
 use tronz::{LocalSigner, ProviderBuilder, TronProvider, Trx, TRONGRID_NILE};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let signer = LocalSigner::from_hex("YOUR_PRIVATE_KEY")?;
-    let to = "TRecipientAddress".parse()?;
+    let signer = LocalSigner::from_hex(&std::env::var("TRON_PRIVATE_KEY")?)?;
+    let to = std::env::var("TRON_RECIPIENT")?.parse()?;
 
     let provider = ProviderBuilder::new()
         .with_signer(signer)
@@ -110,8 +131,8 @@ async fn main() -> anyhow::Result<()> {
         .send()
         .await?;
 
-    let receipt = pending.get_receipt().await?;
-    println!("confirmed in block #{}", receipt.block_number);
+    let receipt = pending.require_success().get_receipt().await?;
+    println!("included in block #{}", receipt.block_number);
     Ok(())
 }
 ```
@@ -155,7 +176,7 @@ async fn main() -> anyhow::Result<()> {
 
     let keys = [a.address(), b.address()];
     let signatures = wallet.sign_hash_with_many(&keys, &raw.tx_id()).await?;
-    let signed = SignedTransaction { raw, signatures };
+    let signed = SignedTransaction::new(raw, signatures)?;
 
     // Check the threshold before spending bandwidth on a rejected transaction.
     let weight = provider.get_transaction_sign_weight(&signed).await?;
@@ -351,28 +372,40 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-After broadcasting on a FullNode you can bridge straight to solidification via the
-pending handle — pass the `SolidityProvider` to poll:
+After broadcasting on a FullNode, pass the pending handle to the
+`SolidityProvider` to wait for a successful, solidified receipt.
 
-```rust,ignore
+```rust,no_run
+use tronz::{Address, SolidityProvider, TronProvider, Trx};
+
+# async fn send_and_confirm(
+#     provider: &impl TronProvider,
+#     solidity: &SolidityProvider,
+#     to: Address,
+#     amount: Trx,
+# ) -> anyhow::Result<()> {
 let pending = provider.send_trx().to(to).amount(amount).send().await?;
-// waits for irreversibility, and rejects a reverted transaction
-let receipt = pending.require_success().get_solidified_receipt(&solidity).await?;
+let receipt = pending.require_success().get_solidified_receipt(solidity).await?;
+println!("solidified in block #{}", receipt.block_number);
+# Ok(())
+# }
 ```
 
 ## Crates
 
+Source builds resolve the shared `tron-core` packages from crates.io. See [CONTRIBUTING.md](CONTRIBUTING.md) for build and protobuf generation commands.
+
 | Crate | Description |
 |---|---|
-| [`tronz`](https://crates.io/crates/tronz) | SDK facade for the commonly used crates and APIs |
-| [`tronz-primitives`](https://crates.io/crates/tronz-primitives) | `Address`, `Trx`, `ResourceCode`, `RecoverableSignature` |
-| [`tronz-abi`](https://crates.io/crates/tronz-abi) | Native TRON ABI metadata and optional Alloy `JsonAbi` conversion |
-| [`tronz-rpc-types`](https://crates.io/crates/tronz-rpc-types) | TRON's domain model and the protobuf messages behind it — no network stack |
-| [`tronz-signer`](https://crates.io/crates/tronz-signer) | `TronSigner`, `TronSignerSync`, `TronNetworkWallet`, `TronWallet`, and `LocalSigner` |
-| [`tronz-provider`](https://crates.io/crates/tronz-provider) | FullNode and SolidityNode transports/providers, fillers, extension traits |
-| [`tronz-contract`](https://crates.io/crates/tronz-contract) | `ContractInstance`, `DeployBuilder`, TRC20 bindings, event decoding |
-| [`tronz-sol-macro`](https://crates.io/crates/tronz-sol-macro) | `tron_sol!` procedural macro |
-| [`tronz-signer-aws`](https://crates.io/crates/tronz-signer-aws) | AWS KMS signer (`signer-aws` feature) |
+| [`tronz`](https://crates.io/crates/tronz) | Public SDK crate and application entry point |
+| `tron-primitives` | `Address`, `Trx`, `ResourceCode`, `RecoverableSignature` |
+| `tron-abi` | Native TRON ABI metadata and optional Alloy `JsonAbi` conversion |
+| `tron-rpc-types` | TRON domain types and protobuf messages |
+| `tron-signer` | `TronSigner`, `TronSignerSync`, `TronNetworkWallet`, `TronWallet`, and `LocalSigner` |
+| [`tron-provider`](crates/provider) | Internal gRPC providers, transports, fillers, and extension traits |
+| `tron-contract` | `ContractInstance`, `DeployBuilder`, TRC20 bindings, event decoding |
+| `tron-sol-macro` | `tron_sol!` procedural macro |
+| [`tron-signer-aws`](crates/signer-aws) | Internal AWS KMS signer exposed through `tronz` with the `signer-aws` feature |
 
 ## Extension traits
 
@@ -388,7 +421,10 @@ Import these to unlock additional methods on any provider:
 
 ## Examples
 
-42 runnable examples are in [throgxyz/examples](https://github.com/throgxyz/examples), organized by category. All target the Nile testnet.
+The standalone examples repository uses a published `tronz` release. Its
+network examples default to Nile unless an example specifies another endpoint.
+For examples that compile against this checkout, use the Quick start above.
+See [throgxyz/examples](https://github.com/throgxyz/examples).
 
 ```bash
 git clone https://github.com/throgxyz/examples
@@ -399,20 +435,20 @@ cargo run -p examples-queries --example query
 cargo run -p examples-queries --example list_witnesses
 cargo run -p examples-queries --example governance_list
 
-# Send TRX on Nile testnet
-TRON_PRIVATE_KEY=<hex> cargo run -p examples-transfers --example transfer_trx
+# Set TRON_PRIVATE_KEY to a funded Nile testnet key before running write examples.
+cargo run -p examples-transfers --example transfer_trx
 
 # TRC20 balance + transfer
-TRON_PRIVATE_KEY=<hex> cargo run -p examples-trc20 --example trc20
+cargo run -p examples-trc20 --example trc20
 
 # Stake 2.0: freeze + delegate + claim rewards
-TRON_PRIVATE_KEY=<hex> cargo run -p examples-staking --example stake
+cargo run -p examples-staking --example stake
 
 # TRC10: issue a new token
-TRON_PRIVATE_KEY=<hex> cargo run -p examples-trc10 --example trc10_issue
+cargo run -p examples-trc10 --example trc10_issue
 
 # Deploy and call a smart contract
-TRON_PRIVATE_KEY=<hex> cargo run -p examples-contracts --example contract_deploy
+cargo run -p examples-contracts --example contract_deploy
 
 # HD wallet: derive from mnemonic
 cargo run -p examples-signers --example signer_mnemonic

@@ -15,7 +15,9 @@ use crate::{
         WalletFiller,
     },
     layers::{ProviderLayer, Stack},
-    provider::{ContractReadProvider, PendingTransaction, RootProvider, TronProvider},
+    provider::{
+        ContractReadProvider, PendingTransaction, RootProvider, TronProvider, contract_map,
+    },
     transport::{
         TronTransport,
         grpc::{GrpcMiddleware, GrpcTransport, GrpcTransportConfig, RetryConfig},
@@ -113,8 +115,8 @@ impl<F: TxFiller, L> ProviderBuilder<F, L> {
     /// `Option<String>` directly without a `match`:
     ///
     /// ```no_run
-    /// use tronz_provider::{ProviderBuilder, transport::grpc::TRONGRID_MAINNET};
-    /// # async fn run() -> tronz_provider::Result<()> {
+    /// use tron_provider::{ProviderBuilder, transport::grpc::TRONGRID_MAINNET};
+    /// # async fn run() -> tron_provider::Result<()> {
     /// let api_key: Option<String> = std::env::var("TRON_API_KEY").ok();
     /// let provider =
     ///     ProviderBuilder::new().maybe_api_key(api_key).connect_grpc(TRONGRID_MAINNET).await?;
@@ -166,8 +168,8 @@ impl<F: TxFiller, L> ProviderBuilder<F, L> {
     ///
     /// ```no_run
     /// # use std::sync::Arc;
-    /// # use tronz_provider::{ProviderBuilder, transport::grpc::{GrpcMiddleware, TRONGRID_MAINNET}};
-    /// # async fn run(limiter: Arc<dyn GrpcMiddleware>) -> tronz_provider::Result<()> {
+    /// # use tron_provider::{ProviderBuilder, transport::grpc::{GrpcMiddleware, TRONGRID_MAINNET}};
+    /// # async fn run(limiter: Arc<dyn GrpcMiddleware>) -> tron_provider::Result<()> {
     /// let provider = ProviderBuilder::new()
     ///     .with_middleware(limiter)
     ///     .connect_grpc(TRONGRID_MAINNET)
@@ -199,7 +201,7 @@ impl<F: TxFiller, L> ProviderBuilder<F, L> {
     /// downstream:
     ///
     /// ```no_run
-    /// # use tronz_provider::{
+    /// # use tron_provider::{
     /// #     ProviderBuilder, Result, TronProvider, fillers::TxFiller,
     /// #     transport::grpc::TRONGRID_MAINNET, types::TransactionRequest,
     /// # };
@@ -255,8 +257,8 @@ impl<F: TxFiller, L> ProviderBuilder<F, L> {
     /// [`with_middleware`](Self::with_middleware).
     ///
     /// ```no_run
-    /// # use tronz_provider::{ProviderBuilder, layers::LoggingLayer, transport::grpc::TRONGRID_MAINNET};
-    /// # async fn run() -> tronz_provider::Result<()> {
+    /// # use tron_provider::{ProviderBuilder, layers::LoggingLayer, transport::grpc::TRONGRID_MAINNET};
+    /// # async fn run() -> tron_provider::Result<()> {
     /// let provider = ProviderBuilder::new()
     ///     .layer(LoggingLayer)
     ///     .connect_grpc(TRONGRID_MAINNET)
@@ -312,9 +314,9 @@ impl<F: TxFiller, L> ProviderBuilder<F, L> {
     /// Accepts any [`TronNetworkWallet`] implementation.
     ///
     /// ```no_run
-    /// # use tronz_provider::{ProviderBuilder, transport::grpc::TRONGRID_MAINNET};
+    /// # use tron_provider::{ProviderBuilder, transport::grpc::TRONGRID_MAINNET};
     /// # use tronz_signer::{LocalSigner, TronWallet};
-    /// # async fn run(key_a: &str, key_b: &str) -> tronz_provider::Result<()> {
+    /// # async fn run(key_a: &str, key_b: &str) -> tron_provider::Result<()> {
     /// let mut wallet = TronWallet::new(LocalSigner::from_hex(key_a).unwrap());
     /// wallet.register_signer(LocalSigner::from_hex(key_b).unwrap());
     ///
@@ -420,9 +422,9 @@ impl<F: TxFiller, L: ProviderLayer<RootProvider>> ProviderBuilder<F, L> {
     /// whatever configuration it was built with.
     ///
     /// ```no_run
-    /// # use tronz_provider::{ProviderBuilder, ReadProvider};
-    /// # use tronz_provider::transport::grpc::{GrpcTransport, TRONGRID_MAINNET};
-    /// # async fn run() -> tronz_provider::Result<()> {
+    /// # use tron_provider::{ProviderBuilder, ReadProvider};
+    /// # use tron_provider::transport::grpc::{GrpcTransport, TRONGRID_MAINNET};
+    /// # async fn run() -> tron_provider::Result<()> {
     /// let transport = GrpcTransport::connect(TRONGRID_MAINNET).await?;
     /// let provider: ReadProvider = ProviderBuilder::new().connect_transport(transport);
     /// # let _ = provider;
@@ -497,15 +499,73 @@ impl<F: TxFiller, P: TronProvider> FilledProvider<F, P> {
     }
 }
 
+#[async_trait]
 impl<F: TxFiller + HasSigner + 'static, P: TronProvider> ContractReadProvider
     for FilledProvider<F, P>
 {
-    fn inner_read(&self) -> Option<&dyn ContractReadProvider> {
-        Some(&self.inner)
+    fn default_caller(&self) -> Option<Address> {
+        self.filler.signer_address().or_else(|| self.inner.default_caller())
     }
 
-    fn default_caller(&self) -> Option<Address> {
-        self.filler.signer_address()
+    async fn call_contract(
+        &self,
+        params: crate::types::TriggerSmartContract,
+    ) -> tronz_contract::Result<crate::types::ConstantCallResult> {
+        ContractReadProvider::call_contract(&self.inner, params).await
+    }
+
+    async fn estimate_contract_energy(
+        &self,
+        params: crate::types::TriggerSmartContract,
+    ) -> tronz_contract::Result<i64> {
+        ContractReadProvider::estimate_contract_energy(&self.inner, params).await
+    }
+
+    async fn transaction_info(
+        &self,
+        tx_id: tronz_primitives::TxId,
+    ) -> tronz_contract::Result<Option<crate::types::TransactionInfo>> {
+        ContractReadProvider::transaction_info(&self.inner, tx_id).await
+    }
+
+    async fn transaction_infos_by_block(
+        &self,
+        block_num: i64,
+    ) -> tronz_contract::Result<Vec<crate::types::TransactionInfo>> {
+        ContractReadProvider::transaction_infos_by_block(&self.inner, block_num).await
+    }
+
+    async fn latest_block_number(&self) -> tronz_contract::Result<i64> {
+        ContractReadProvider::latest_block_number(&self.inner).await
+    }
+}
+
+#[async_trait]
+impl<F, P> tronz_contract::ContractWriteProvider for FilledProvider<F, P>
+where
+    F: TxFiller + HasSigner + 'static,
+    P: TronProvider,
+{
+    type Pending = PendingTransaction;
+
+    fn signer_address(&self) -> Option<Address> {
+        TronProvider::signer_address(self)
+    }
+
+    async fn send_transaction(
+        &self,
+        request: TransactionRequest,
+    ) -> tronz_contract::Result<Self::Pending> {
+        TronProvider::send_transaction(self, request).await.map_err(contract_map::to_contract_error)
+    }
+
+    async fn build_transaction(
+        &self,
+        request: TransactionRequest,
+    ) -> tronz_contract::Result<RawTransaction> {
+        TronProvider::build_transaction(self, request)
+            .await
+            .map_err(contract_map::to_contract_error)
     }
 }
 
@@ -531,7 +591,7 @@ impl<F: TxFiller + HasSigner + 'static, P: TronProvider> TronProvider for Filled
             key => key,
         };
 
-        let raw = self.build_transaction(req).await?;
+        let raw = TronProvider::build_transaction(self, req).await?;
 
         let sig = self
             .filler
@@ -540,7 +600,7 @@ impl<F: TxFiller + HasSigner + 'static, P: TronProvider> TronProvider for Filled
             .ok_or(Error::no_signer())?
             .map_err(Error::local_usage)?;
 
-        let signed = SignedTransaction { raw, signatures: vec![sig] };
+        let signed = SignedTransaction::new(raw, vec![sig]).map_err(Error::local_usage)?;
 
         self.inner.broadcast(signed).await
     }
@@ -590,7 +650,7 @@ mod tests {
                 contract_address: address,
                 call_value: Trx::ZERO,
                 data: Bytes::new(),
-                call_token_value: Trx::ZERO,
+                call_token_value: tronz_primitives::Trc10Amount::ZERO,
                 token_id: 0,
             })),
             ..Default::default()
@@ -829,11 +889,7 @@ mod tests {
         }
     }
 
-    impl<P: TronProvider> ContractReadProvider for Recording<P> {
-        fn inner_read(&self) -> Option<&dyn ContractReadProvider> {
-            Some(&self.inner)
-        }
-    }
+    crate::impl_contract_read_forward!(impl[P: TronProvider] Recording<P>, inner);
     #[async_trait]
     impl<P: TronProvider> TronProvider for Recording<P> {
         fn root(&self) -> &RootProvider {

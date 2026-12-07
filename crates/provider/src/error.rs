@@ -1,4 +1,4 @@
-//! Error types for `tronz-provider`.
+//! Error types for `tron-provider`.
 
 use std::{error::Error as StdError, fmt};
 
@@ -6,11 +6,8 @@ use tronz_primitives::TxId;
 
 /// What a node said about a call, in terms no one transport defines.
 ///
-/// The canonical status set, which a transport maps *onto* rather than into: the
-/// gRPC transport turns `tonic::Code` into these, and an HTTP one would turn its
-/// own status codes into the same set, so the classifications built on top —
-/// whether a call is worth retrying, whether a broadcast was definitely refused —
-/// are written once and hold for both.
+/// The gRPC transport maps `tonic::Code` to these statuses. The provider uses
+/// them to classify retryable calls and definitively rejected broadcasts.
 ///
 /// There is deliberately no `Other(i32)`: a bare integer here would be a gRPC code
 /// in all but name, which is the coupling this type exists to remove. Anything
@@ -333,9 +330,9 @@ where
     ///
     /// ```no_run
     /// # async fn recover(
-    /// #     provider: &impl tronz_provider::TronProvider,
-    /// #     err: tronz_provider::ProviderError,
-    /// # ) -> tronz_provider::Result<()> {
+    /// #     provider: &impl tron_provider::TronProvider,
+    /// #     err: tron_provider::ProviderError,
+    /// # ) -> tron_provider::Result<()> {
     /// if let Some(tx_id) = err.tx_id() {
     ///     match provider.get_transaction(tx_id).await? {
     ///         Some(_) => println!("the node took it after all"),
@@ -476,7 +473,7 @@ impl RpcError<TransportErrorKind> {
     }
 }
 
-/// The standard provider error for the gRPC transport.
+/// The standard provider error for node transports.
 pub type ProviderError = RpcError<TransportErrorKind>;
 
 /// Alias for [`ProviderError`].

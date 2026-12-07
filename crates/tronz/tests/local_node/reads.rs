@@ -40,7 +40,7 @@ async fn verify_block_reads(ctx: &TreTestContext) -> Result<()> {
 
 async fn verify_account_reads(ctx: &TreTestContext) -> Result<()> {
     let provider = &ctx.genesis_provider;
-    assert!(provider.get_account(ctx.genesis_account).await?.is_activated);
+    assert!(provider.get_account(ctx.genesis_account).await?.is_activated());
     let account_resource = provider.get_account_resource(ctx.genesis_account).await?;
     let account_net = provider.get_account_net(ctx.genesis_account).await?;
     // Every activated account gets a free bandwidth allowance, and both endpoints
@@ -108,7 +108,7 @@ pub(crate) async fn verify_solidity_node_reads(
         Some(head.hash)
     );
     assert!(solidity_provider.get_block_by_number(i64::MAX).await?.is_none());
-    assert!(solidity_provider.get_account(genesis_account).await?.is_activated);
+    assert!(solidity_provider.get_account(genesis_account).await?.is_activated());
     assert!(solidity_provider.get_transaction(TxId::ZERO).await?.is_none());
     assert!(solidity_provider.get_transaction_info(TxId::ZERO).await?.is_none());
     let _ = solidity_provider.get_transaction_count_by_block_num(head.number).await?;

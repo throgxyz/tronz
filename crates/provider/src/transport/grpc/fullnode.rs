@@ -27,11 +27,11 @@ use crate::{
         MarketSellAssetContract, NodeAddress, NodeInfo, ParticipateAssetIssueContract,
         ProposalApproveContract, ProposalCreateContract, ProposalDeleteContract, ProposalInfo,
         RawTransaction, SetAccountIdContract, SignWeight, SignedTransaction, SmartContractInfo,
-        TransactionInfo, TransferAssetContract, TransferContract, TriggerSmartContract,
-        UnDelegateResourceContract, UnfreezeAssetContract, UnfreezeBalanceV1Contract,
-        UnfreezeBalanceV2Contract, UpdateAccountContract, UpdateAssetContract,
-        UpdateBrokerageContract, UpdateEnergyLimitContract, UpdateSettingContract,
-        UpdateWitnessContract, VoteWitnessContract, WithdrawBalanceContract,
+        Transaction, TransactionInfo, TransferAssetContract, TransferContract,
+        TriggerSmartContract, UnDelegateResourceContract, UnfreezeAssetContract,
+        UnfreezeBalanceV1Contract, UnfreezeBalanceV2Contract, UpdateAccountContract,
+        UpdateAssetContract, UpdateBrokerageContract, UpdateEnergyLimitContract,
+        UpdateSettingContract, UpdateWitnessContract, VoteWitnessContract, WithdrawBalanceContract,
         WithdrawExpireUnfreezeContract, WitnessInfo,
     },
 };
@@ -199,21 +199,18 @@ impl GrpcTransport {
         Self::raw_from_extention_with(ext, sent, kind, |_| {})
     }
 
-    /// Extract a [`RawTransaction`] the node was *queried* for rather than asked
-    /// to build.
-    ///
-    /// A transaction out of an account's history has no request to be compared
-    /// against, and is never signed — only its id still has to be our own.
-    fn raw_from_queried_extention(
+    /// Decode a transaction returned by an account history query.
+    fn transaction_from_queried_extention(
         ext: proto::TransactionExtention,
-    ) -> Result<RawTransaction, TransportErrorKind> {
+    ) -> Result<Transaction, TransportErrorKind> {
         codec::check_return(ext.result)?;
 
         let tx = ext.transaction.ok_or_else(|| {
             TransportErrorKind::Malformed("missing transaction in extention".into())
         })?;
 
-        Ok(RawTransaction::from_node_encoded(tx.encode_to_vec(), &ext.txid)?)
+        codec::transaction_lookup(tx, &ext.txid)?
+            .ok_or_else(|| TransportErrorKind::malformed("empty transaction in extention"))
     }
 
     /// As [`raw_from_extention`](Self::raw_from_extention), but lets the caller
@@ -232,39 +229,7 @@ impl GrpcTransport {
         let tx = ext.transaction.ok_or_else(|| {
             TransportErrorKind::Malformed("missing transaction in extention".into())
         })?;
-        let raw_data = tx
-            .raw_data
-            .as_ref()
-            .ok_or_else(|| TransportErrorKind::Malformed("transaction has no raw_data".into()))?;
-
-        let [contract] = raw_data.contract.as_slice() else {
-            return Err(TransportErrorKind::Malformed(format!(
-                "node returned {} contracts, expected exactly the one requested",
-                raw_data.contract.len()
-            )));
-        };
-
-        if contract.r#type != kind as i32 {
-            let built = ContractKind::try_from(contract.r#type)
-                .map_or_else(|_| contract.r#type.to_string(), |k| format!("{k:?}"));
-            return Err(TransportErrorKind::Malformed(format!(
-                "node built a {built} contract, not the requested {kind:?}"
-            )));
-        }
-
-        let parameter = contract
-            .parameter
-            .as_ref()
-            .ok_or_else(|| TransportErrorKind::Malformed("contract has no parameter".into()))?;
-
-        let mut built = M::decode(parameter.value.as_ref())?;
-        allow_derived(&mut built);
-        if built != *sent {
-            return Err(TransportErrorKind::Malformed(
-                "node built a different contract than the one requested".into(),
-            ));
-        }
-
+        super::super::validate_built_contract(&tx, sent, kind, allow_derived)?;
         Ok(RawTransaction::from_node_encoded(tx.encode_to_vec(), &ext.txid)?)
     }
 }
@@ -384,10 +349,11 @@ impl TronTransport for GrpcTransport {
     async fn get_account_resource(&self, address: Address) -> TransportResult<AccountResource> {
         let req = proto::Account { address: address.as_bytes().to_vec(), ..Default::default() };
         let res = retry_unary!(self, wallet_client, get_account_resource, req)?;
-        Ok(codec::account_resource_from_proto(res))
+        Ok(codec::account_resource_from_proto(res)?)
     }
 
     async fn broadcast_transaction(&self, tx: &SignedTransaction) -> TransportResult<()> {
+        tx.validate_for_broadcast()?;
         let proto_tx = signed_to_proto(tx)?;
 
         let ret = self
@@ -399,19 +365,16 @@ impl TronTransport for GrpcTransport {
         Ok(codec::check_return(Some(ret))?)
     }
 
-    async fn get_transaction_by_id(
-        &self,
-        tx_id: TxId,
-    ) -> TransportResult<Option<SignedTransaction>> {
+    async fn get_transaction_by_id(&self, tx_id: TxId) -> TransportResult<Option<Transaction>> {
         let req = proto::BytesMessage { value: tx_id.as_slice().to_vec() };
         let tx = retry_unary!(self, wallet_client, get_transaction_by_id, req)?;
-        Ok(codec::signed_tx_lookup(tx, tx_id.as_slice())?)
+        Ok(codec::transaction_lookup(tx, tx_id.as_slice())?)
     }
 
     async fn get_transaction_info(&self, tx_id: TxId) -> TransportResult<Option<TransactionInfo>> {
         let req = proto::BytesMessage { value: tx_id.as_slice().to_vec() };
         let info = retry_unary!(self, wallet_client, get_transaction_info_by_id, req)?;
-        Ok(codec::transaction_info_from_proto(info)?)
+        Ok(codec::transaction_info_lookup(info, tx_id)?)
     }
 
     async fn transfer_trx(&self, params: TransferContract) -> TransportResult<RawTransaction> {
@@ -1060,7 +1023,7 @@ impl TronTransport for GrpcTransport {
         address: Address,
         offset: i64,
         limit: i64,
-    ) -> TransportResult<Vec<RawTransaction>> {
+    ) -> TransportResult<Vec<Transaction>> {
         let req = proto::AccountPaginated {
             account: Some(proto::Account {
                 address: address.as_bytes().to_vec(),
@@ -1070,7 +1033,10 @@ impl TronTransport for GrpcTransport {
             limit,
         };
         let list = retry_unary!(self, wallet_extension_client, get_transactions_from_this2, req)?;
-        list.transaction.into_iter().map(GrpcTransport::raw_from_queried_extention).collect()
+        list.transaction
+            .into_iter()
+            .map(GrpcTransport::transaction_from_queried_extention)
+            .collect()
     }
 
     async fn get_transactions_to(
@@ -1078,7 +1044,7 @@ impl TronTransport for GrpcTransport {
         address: Address,
         offset: i64,
         limit: i64,
-    ) -> TransportResult<Vec<RawTransaction>> {
+    ) -> TransportResult<Vec<Transaction>> {
         let req = proto::AccountPaginated {
             account: Some(proto::Account {
                 address: address.as_bytes().to_vec(),
@@ -1088,7 +1054,10 @@ impl TronTransport for GrpcTransport {
             limit,
         };
         let list = retry_unary!(self, wallet_extension_client, get_transactions_to_this2, req)?;
-        list.transaction.into_iter().map(GrpcTransport::raw_from_queried_extention).collect()
+        list.transaction
+            .into_iter()
+            .map(GrpcTransport::transaction_from_queried_extention)
+            .collect()
     }
 
     async fn get_transaction_info_by_block_num(
@@ -1110,13 +1079,14 @@ impl TronTransport for GrpcTransport {
         Ok(res.num as u64)
     }
 
-    async fn get_transaction_from_pending(&self, tx_id: TxId) -> TransportResult<RawTransaction> {
+    async fn get_transaction_from_pending(&self, tx_id: TxId) -> TransportResult<Transaction> {
         let req = proto::BytesMessage { value: tx_id.as_slice().to_vec() };
         let tx = retry_unary!(self, wallet_client, get_transaction_from_pending, req)?;
-        Ok(codec::raw_from_plain(tx)?)
+        codec::transaction_lookup(tx, tx_id.as_slice())?
+            .ok_or_else(|| TransportErrorKind::malformed("missing pending transaction"))
     }
 
-    async fn get_pending_transactions(&self) -> TransportResult<Vec<RawTransaction>> {
+    async fn get_pending_transactions(&self) -> TransportResult<Vec<Transaction>> {
         // GetTransactionListFromPending returns TransactionIdList (list of tx id hex strings).
         let req = EmptyMessage::default();
         let id_list = retry_unary!(self, wallet_client, get_transaction_list_from_pending, req)?;
@@ -1128,9 +1098,10 @@ impl TronTransport for GrpcTransport {
             async move {
                 let id_bytes = decode_hex(&tx_id_hex)
                     .map_err(|e| TransportErrorKind::Malformed(format!("bad tx id hex: {e}")))?;
-                let req = proto::BytesMessage { value: id_bytes };
-                let tx = retry_unary!(transport, wallet_client, get_transaction_from_pending, req)?;
-                Ok(codec::raw_from_plain(tx)?)
+                let id: [u8; 32] = id_bytes.try_into().map_err(|_| {
+                    TransportErrorKind::malformed("pending transaction id must be 32 bytes")
+                })?;
+                transport.get_transaction_from_pending(TxId::from(id)).await
             }
         });
         try_join_all(futs).await
@@ -1421,8 +1392,8 @@ mod tests {
             ret: vec![proto::transaction::Result::default()],
         };
 
-        let signed = codec::signed_tx_lookup(original.clone(), &[]).unwrap().unwrap();
-        let reencoded = signed_to_proto(&signed).unwrap();
+        let transaction = codec::transaction_lookup(original.clone(), &[]).unwrap().unwrap();
+        let reencoded = proto::Transaction::decode(transaction.encode().unwrap().as_ref()).unwrap();
 
         assert_eq!(reencoded.signature, original.signature);
         assert_eq!(reencoded.signature.len(), 2);

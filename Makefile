@@ -14,7 +14,7 @@ test:
 
 doctest:
 	cargo test --workspace --doc
-	cargo test --all-features --workspace --doc
+	RUSTDOCFLAGS="--cfg tronz_workspace_docs" cargo test --all-features --workspace --doc
 
 docs:
 	RUSTDOCFLAGS="--cfg docsrs -D warnings -Zunstable-options --show-type-layout --generate-link-to-definition" \

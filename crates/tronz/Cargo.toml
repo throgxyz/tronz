@@ -1,6 +1,6 @@
 [package]
 name         = "tronz"
-description  = "Idiomatic, async-first Rust SDK for the TRON network."
+description  = "Async Rust client for the TRON gRPC APIs."
 keywords     = ["tron", "blockchain", "grpc", "cryptocurrency", "smart-contracts"]
 categories   = ["cryptography::cryptocurrencies", "network-programming", "api-bindings", "asynchronous"]
 version      = { workspace = true }
@@ -8,7 +8,7 @@ edition      = { workspace = true }
 rust-version = { workspace = true }
 license      = { workspace = true }
 repository   = { workspace = true }
-readme       = { workspace = true }
+readme       = "README.md"
 
 [package.metadata.docs.rs]
 all-features = true
@@ -19,14 +19,17 @@ rustdoc-args = ["--cfg", "docsrs", "-Zunstable-options", "--generate-link-to-def
 tag      = true
 tag-name = "v{{version}}"
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tronz_workspace_docs)"] }
+
 [dependencies]
 tronz-primitives = { workspace = true }
 tronz-abi        = { workspace = true }
 tronz-rpc-types  = { workspace = true }
 tronz-signer     = { workspace = true }
-tronz-provider   = { workspace = true }
+tron-provider   = { workspace = true }
 tronz-contract   = { workspace = true, optional = true, features = ["provider"] }
-tronz-signer-aws = { workspace = true, optional = true }
+tron-signer-aws  = { workspace = true, optional = true }
 
 # Only the workspace README's examples need these: they are written as complete
 # programs so a reader can copy one and run it.
@@ -35,14 +38,18 @@ anyhow = "1"
 hex     = { workspace = true }
 tokio  = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
+[[test]]
+name = "local_node"
+required-features = ["contract"]
+
 [features]
 default = ["provider-grpc-tls", "contract", "signer-local"]
 # Everything that needs no external service or hardware: `signer-aws` stays opt-in.
 full = ["default", "signer-mnemonic", "signer-keystore", "signer-tip712"]
 
-# Transport backends (forwarded to tronz-provider).
-provider-grpc-tls = ["tronz-provider/grpc-tls"]
-provider-grpc     = ["tronz-provider/grpc"]
+# Transport backends (forwarded to tron-provider).
+provider-grpc-tls = ["tron-provider/grpc-tls"]
+provider-grpc     = ["tron-provider/grpc"]
 # Contract bindings (TRC20/TRC721).
 contract = ["dep:tronz-contract"]
 # LocalSigner is always compiled in tronz-signer; this is a documentation flag.
@@ -54,4 +61,4 @@ signer-keystore = ["tronz-signer/keystore"]
 # TIP-712 typed-data signing.
 signer-tip712 = ["tronz-signer/tip712"]
 # AWS KMS signer (private key stays in the HSM).
-signer-aws = ["dep:tronz-signer-aws"]
+signer-aws = ["dep:tron-signer-aws"]

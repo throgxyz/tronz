@@ -5,9 +5,9 @@ use crate::provider::TronProvider;
 /// Wraps a provider in another provider.
 ///
 /// [`TronProvider`] is implementable downstream. A wrapper supplies
-/// [`root`](TronProvider::root), [`inner`](TronProvider::inner), and
-/// [`inner_read`](crate::ContractReadProvider::inner_read) — three lines — and
-/// overrides just the methods it cares about. Everything it leaves alone keeps
+/// [`root`](TronProvider::root) and [`inner`](TronProvider::inner), forwards
+/// [`ContractReadProvider`](crate::ContractReadProvider) to that inner provider,
+/// and overrides just the methods it cares about. Everything it leaves alone keeps
 /// travelling down the stack, so in `Outer(Inner(provider))` a call `Outer` says
 /// nothing about still reaches `Inner`'s version of it.
 ///
@@ -32,9 +32,9 @@ use crate::provider::TronProvider;
 /// A layer is applied to a built provider:
 ///
 /// ```no_run
-/// # use tronz_provider::{ProviderBuilder, ProviderLayer, TronProvider};
-/// # use tronz_provider::layers::LoggingLayer;
-/// # async fn run() -> tronz_provider::Result<()> {
+/// # use tron_provider::{ProviderBuilder, ProviderLayer, TronProvider};
+/// # use tron_provider::layers::LoggingLayer;
+/// # async fn run() -> tron_provider::Result<()> {
 /// let provider =
 ///     ProviderBuilder::new().layer(LoggingLayer).connect("grpc.trongrid.io:50051").await?;
 ///
@@ -106,7 +106,8 @@ mod logging {
     /// Traces every send through the provider it wraps.
     ///
     /// Also the worked example for [`ProviderLayer`]: it names the methods it cares
-    /// about, plus the three that say what it wraps, and that is the whole layer.
+    /// about, forwards contract reads to the provider it wraps, and that is the
+    /// whole layer.
     ///
     /// It traces both [`send_transaction`](TronProvider::send_transaction) and
     /// [`broadcast`](TronProvider::broadcast) because a send arrives at one or the
@@ -132,9 +133,35 @@ mod logging {
         inner: P,
     }
 
-    impl<P: TronProvider> crate::provider::ContractReadProvider for Logging<P> {
-        fn inner_read(&self) -> Option<&dyn crate::provider::ContractReadProvider> {
-            Some(&self.inner)
+    crate::impl_contract_read_forward!(impl[P: TronProvider] Logging<P>, inner);
+
+    #[async_trait]
+    impl<P> tronz_contract::ContractWriteProvider for Logging<P>
+    where
+        P: TronProvider + tronz_contract::ContractWriteProvider<Pending = PendingTransaction>,
+    {
+        type Pending = PendingTransaction;
+
+        fn signer_address(&self) -> Option<tronz_primitives::Address> {
+            TronProvider::signer_address(self)
+        }
+
+        async fn send_transaction(
+            &self,
+            request: TransactionRequest,
+        ) -> tronz_contract::Result<PendingTransaction> {
+            TronProvider::send_transaction(self, request)
+                .await
+                .map_err(crate::provider::contract_map::to_contract_error)
+        }
+
+        async fn build_transaction(
+            &self,
+            request: TransactionRequest,
+        ) -> tronz_contract::Result<crate::types::RawTransaction> {
+            TronProvider::build_transaction(self, request)
+                .await
+                .map_err(crate::provider::contract_map::to_contract_error)
         }
     }
 
@@ -160,7 +187,7 @@ mod logging {
         }
 
         async fn broadcast(&self, tx: SignedTransaction) -> Result<PendingTransaction> {
-            tracing::debug!(tx_id = %tx.raw.tx_id(), "broadcasting transaction");
+            tracing::debug!(tx_id = %tx.tx_id(), "broadcasting transaction");
             self.inner.broadcast(tx).await
         }
     }
@@ -308,11 +335,7 @@ mod tests {
             }
         }
 
-        impl<P: TronProvider> crate::provider::ContractReadProvider for Answers<P> {
-            fn inner_read(&self) -> Option<&dyn crate::provider::ContractReadProvider> {
-                Some(&self.0)
-            }
-        }
+        crate::impl_contract_read_forward!(impl[P: TronProvider] Answers<P>, 0);
 
         #[async_trait::async_trait]
         impl<P: TronProvider> TronProvider for Answers<P> {

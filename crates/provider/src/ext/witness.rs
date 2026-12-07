@@ -19,8 +19,8 @@ use crate::{
 /// # Example
 ///
 /// ```no_run
-/// use tronz_provider::ext::WitnessApi;
-/// # async fn run(provider: impl tronz_provider::TronProvider, sr: tronz_primitives::Address) -> tronz_provider::Result<()> {
+/// use tron_provider::ext::WitnessApi;
+/// # async fn run(provider: impl tron_provider::TronProvider, sr: tronz_primitives::Address) -> tron_provider::Result<()> {
 /// // List all SRs sorted by vote count
 /// let witnesses = provider.list_witnesses().await?;
 ///

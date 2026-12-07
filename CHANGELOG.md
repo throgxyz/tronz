@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0](https://github.com/throgxyz/tronz/compare/v0.5.2...v0.6.0) - 2026-12-07
+
+### Changed
+
+- Use `tron-core` for shared addresses, signing, ABI, RPC types, contract bindings, and the `tron_sol!` macro.
+- Use `tronvia` for node HTTP APIs and TronGrid indexer queries. The `provider-http` feature and `ProviderBuilder::connect_http` have been removed.
+- Rename the provider and AWS KMS signer packages to `tron-provider` and `tron-signer-aws`. Applications can continue to import their APIs through `tronz`.
+
 ### Fixed
 
 - Validate complete TRX amount strings before truncating excess fractional digits.

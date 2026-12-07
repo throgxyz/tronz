@@ -21,7 +21,7 @@ use crate::{
         MarketOrderInfo, MarketOrderPair, MarketPrice, MarketSellAssetContract, NodeAddress,
         NodeInfo, ParticipateAssetIssueContract, ProposalApproveContract, ProposalCreateContract,
         ProposalDeleteContract, ProposalInfo, RawTransaction, SetAccountIdContract, SignWeight,
-        SignedTransaction, SmartContractInfo, TransactionInfo, TransferAssetContract,
+        SignedTransaction, SmartContractInfo, Transaction, TransactionInfo, TransferAssetContract,
         TransferContract, TriggerSmartContract, UnDelegateResourceContract, UnfreezeAssetContract,
         UnfreezeBalanceV1Contract, UnfreezeBalanceV2Contract, UpdateAccountContract,
         UpdateAssetContract, UpdateBrokerageContract, UpdateEnergyLimitContract,
@@ -53,6 +53,17 @@ pub(crate) mod private {
     impl<T: ?Sized + Sealed> Sealed for std::sync::Arc<T> {}
 }
 
+/// Contract parameters needed for Energy-sharing estimates.
+#[doc(hidden)]
+pub struct ContractEnergyPolicy {
+    /// Contract deployer.
+    pub origin: Address,
+    /// Percentage of Energy charged to the caller.
+    pub caller_percent: i64,
+    /// Maximum Energy the deployer can contribute per call.
+    pub origin_limit: i64,
+}
+
 /// A [`TronTransport`] with its concrete type erased.
 ///
 /// This is how [`RootProvider`](crate::RootProvider) holds its transport, which is
@@ -62,9 +73,9 @@ pub(crate) mod private {
 ///
 /// ```no_run
 /// # use std::sync::Arc;
-/// # use tronz_provider::{DynTransport, RootProvider};
-/// # use tronz_provider::transport::grpc::{GrpcTransport, TRONGRID_MAINNET};
-/// # async fn run() -> tronz_provider::Result<()> {
+/// # use tron_provider::{DynTransport, RootProvider};
+/// # use tron_provider::transport::grpc::{GrpcTransport, TRONGRID_MAINNET};
+/// # async fn run() -> tron_provider::Result<()> {
 /// let transport: DynTransport = Arc::new(GrpcTransport::connect(TRONGRID_MAINNET).await?);
 /// let read = RootProvider::new_erased(Arc::clone(&transport));
 /// let write = RootProvider::new_erased(transport);
@@ -111,10 +122,7 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
     async fn broadcast_transaction(&self, tx: &SignedTransaction) -> TransportResult<()>;
 
     /// Fetch a transaction by id.
-    async fn get_transaction_by_id(
-        &self,
-        tx_id: TxId,
-    ) -> TransportResult<Option<SignedTransaction>>;
+    async fn get_transaction_by_id(&self, tx_id: TxId) -> TransportResult<Option<Transaction>>;
 
     /// Fetch a transaction's post-confirmation info/receipt.
     ///
@@ -128,6 +136,40 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
         &self,
         params: TriggerSmartContract,
     ) -> TransportResult<RawTransaction>;
+
+    /// Build a contract call with the fee limit selected by the caller or filler.
+    ///
+    /// Backends that apply the limit locally can use the default implementation.
+    #[doc(hidden)]
+    async fn trigger_smart_contract_with_fee_limit(
+        &self,
+        params: TriggerSmartContract,
+        _fee_limit: Option<Trx>,
+    ) -> TransportResult<RawTransaction> {
+        self.trigger_smart_contract(params).await
+    }
+
+    /// Read the contract origin and Energy-sharing parameters for preflight.
+    #[doc(hidden)]
+    async fn contract_energy_policy(
+        &self,
+        address: Address,
+    ) -> TransportResult<ContractEnergyPolicy> {
+        let contract = self.get_contract(address).await?;
+        if contract.address != Some(address) {
+            return Err(crate::TransportErrorKind::malformed(
+                "node returned a different contract address",
+            ));
+        }
+        let origin = contract.origin_address.ok_or_else(|| {
+            crate::TransportErrorKind::malformed("missing contract origin address")
+        })?;
+        Ok(ContractEnergyPolicy {
+            origin,
+            caller_percent: contract.consume_user_resource_percent,
+            origin_limit: contract.origin_energy_limit,
+        })
+    }
 
     /// Execute a constant (read-only) contract call.
     async fn trigger_constant_contract(
@@ -474,7 +516,7 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
         address: Address,
         offset: i64,
         limit: i64,
-    ) -> TransportResult<Vec<RawTransaction>>;
+    ) -> TransportResult<Vec<Transaction>>;
 
     /// Fetch paginated transactions sent *to* an address.
     async fn get_transactions_to(
@@ -482,7 +524,7 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
         address: Address,
         offset: i64,
         limit: i64,
-    ) -> TransportResult<Vec<RawTransaction>>;
+    ) -> TransportResult<Vec<Transaction>>;
 
     /// Fetch all transaction infos included in a given block.
     async fn get_transaction_info_by_block_num(
@@ -496,10 +538,10 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
     async fn get_pending_size(&self) -> TransportResult<u64>;
 
     /// Fetch a single pending transaction by id.
-    async fn get_transaction_from_pending(&self, tx_id: TxId) -> TransportResult<RawTransaction>;
+    async fn get_transaction_from_pending(&self, tx_id: TxId) -> TransportResult<Transaction>;
 
     /// Fetch all pending transactions.
-    async fn get_pending_transactions(&self) -> TransportResult<Vec<RawTransaction>>;
+    async fn get_pending_transactions(&self) -> TransportResult<Vec<Transaction>>;
 
     // --- Multi-sig ---
 
@@ -640,4 +682,52 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
 
     /// Fetch all active trading pairs on the order-book DEX.
     async fn get_market_pair_list(&self) -> TransportResult<Vec<MarketOrderPair>>;
+}
+
+/// Check that a node-built transaction contains exactly the authorized contract.
+fn validate_built_contract<M>(
+    tx: &crate::proto::Transaction,
+    sent: &M,
+    kind: crate::proto::transaction::contract::ContractType,
+    allow_derived: impl FnOnce(&mut M),
+) -> TransportResult<()>
+where
+    M: prost::Message + Default + PartialEq,
+{
+    use crate::{TransportErrorKind, proto::transaction::contract::ContractType};
+
+    let raw_data = tx
+        .raw_data
+        .as_ref()
+        .ok_or_else(|| TransportErrorKind::Malformed("transaction has no raw_data".into()))?;
+
+    let [contract] = raw_data.contract.as_slice() else {
+        return Err(TransportErrorKind::Malformed(format!(
+            "node returned {} contracts, expected exactly the one requested",
+            raw_data.contract.len()
+        )));
+    };
+
+    if contract.r#type != kind as i32 {
+        let built = ContractType::try_from(contract.r#type)
+            .map_or_else(|_| contract.r#type.to_string(), |k| format!("{k:?}"));
+        return Err(TransportErrorKind::Malformed(format!(
+            "node built a {built} contract, not the requested {kind:?}"
+        )));
+    }
+
+    let parameter = contract
+        .parameter
+        .as_ref()
+        .ok_or_else(|| TransportErrorKind::Malformed("contract has no parameter".into()))?;
+
+    let mut built = M::decode(parameter.value.as_ref())?;
+    allow_derived(&mut built);
+    if built != *sent {
+        return Err(TransportErrorKind::Malformed(
+            "node built a different contract than the one requested".into(),
+        ));
+    }
+
+    Ok(())
 }

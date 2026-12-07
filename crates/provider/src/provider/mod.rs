@@ -1,20 +1,25 @@
 //! The high-level [`TronProvider`] trait and its concrete implementations.
 
 pub mod builder;
+pub(crate) mod contract_map;
 pub mod erased;
 pub mod pending;
+mod preflight;
 pub mod root;
 pub mod solidity;
 
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use auto_impl::auto_impl;
 pub use builder::{FilledProvider, ProviderBuilder};
 pub use erased::DynProvider;
 pub use pending::{PendingTransaction, PendingTransactionError};
+pub use preflight::ResourcePreflight;
 pub use root::RootProvider;
 pub use solidity::{SolidityProvider, SolidityProviderBuilder};
+pub use tronz_contract::{
+    ContractError, ContractReadProvider, ContractWriteProvider, PendingContractTx,
+};
 use tronz_primitives::{Address, B256, ResourceCode, Trx, TxId};
 
 use crate::{
@@ -26,12 +31,12 @@ use crate::{
         VoteBuilder, WithdrawBalanceBuilder, WithdrawExpireBuilder,
     },
     error::{Error, Result},
-    transport::TronTransport,
+    transport::{ContractEnergyPolicy, TronTransport},
     types::{
-        AccountInfo, AccountNet, AccountResource, BlockInfo, ChainProperties, ConstantCallResult,
-        DelegatedResource, DelegatedResourceIndex, MAX_RESULT_SIZE_IN_TX, NodeAddress, NodeInfo,
-        RawTransaction, SignWeight, SignedTransaction, SmartContractInfo, TransactionInfo,
-        TransactionRequest, TriggerSmartContract, WitnessInfo,
+        AccountInfo, AccountNet, AccountResource, BlockInfo, ChainProperties, DelegatedResource,
+        DelegatedResourceIndex, NodeAddress, NodeInfo, RawTransaction, SignWeight,
+        SignedTransaction, SmartContractInfo, Transaction, TransactionInfo, TransactionRequest,
+        TriggerSmartContract, WitnessInfo,
     },
 };
 
@@ -55,7 +60,9 @@ pub(crate) async fn build_via_transport(
 
     let raw_result = match contract {
         ContractType::Transfer(c) => transport.transfer_trx(c).await,
-        ContractType::TriggerSmartContract(c) => transport.trigger_smart_contract(c).await,
+        ContractType::TriggerSmartContract(c) => {
+            transport.trigger_smart_contract_with_fee_limit(c, req.fee_limit).await
+        }
         ContractType::FreezeBalanceV1(c) => transport.freeze_balance_v1(c).await,
         ContractType::UnfreezeBalanceV1(c) => transport.unfreeze_balance_v1(c).await,
         ContractType::FreezeBalanceV2(c) => transport.freeze_balance_v2(c).await,
@@ -96,76 +103,6 @@ pub(crate) async fn build_via_transport(
     let mut raw = raw_result.map_err(Error::transport)?;
     raw.apply_request_fields(&req).map_err(|e| Error::Transport(e.into()))?;
     Ok(raw)
-}
-
-/// The provider capabilities required for contract calls and event queries.
-///
-/// Both FullNode providers and [`SolidityProvider`] implement this trait.
-/// FullNode implementations read the latest available state, while SolidityNode
-/// implementations read solidified state.
-#[async_trait]
-#[auto_impl(&, Arc)]
-pub trait ContractReadProvider: Send + Sync + 'static {
-    /// Borrow the provider one step down the stack, if this one wraps another.
-    ///
-    /// The counterpart of [`TronProvider::inner`], and every method below asks it
-    /// first, so a wrapper supplies this one method and inherits the rest. A
-    /// provider at the bottom of a stack leaves it `None` and answers for itself.
-    fn inner_read(&self) -> Option<&dyn ContractReadProvider> {
-        None
-    }
-
-    /// The default caller used to populate `owner_address`, if one is known.
-    ///
-    /// FullNode providers return their attached signer's address. Read-only
-    /// providers may return `None`, in which case a caller must be supplied by
-    /// the contract call builder.
-    fn default_caller(&self) -> Option<Address> {
-        self.inner_read().and_then(ContractReadProvider::default_caller)
-    }
-
-    /// Execute a constant contract call.
-    async fn call_contract(&self, params: TriggerSmartContract) -> Result<ConstantCallResult> {
-        match self.inner_read() {
-            Some(inner) => inner.call_contract(params).await,
-            None => Err(bottom_of_the_stack("call_contract")),
-        }
-    }
-
-    /// Estimate the energy consumed by a contract call.
-    async fn estimate_contract_energy(&self, params: TriggerSmartContract) -> Result<i64> {
-        match self.inner_read() {
-            Some(inner) => inner.estimate_contract_energy(params).await,
-            None => Err(bottom_of_the_stack("estimate_contract_energy")),
-        }
-    }
-
-    /// Fetch a transaction's receipt for event decoding.
-    async fn transaction_info(&self, tx_id: TxId) -> Result<Option<TransactionInfo>> {
-        match self.inner_read() {
-            Some(inner) => inner.transaction_info(tx_id).await,
-            None => Err(bottom_of_the_stack("transaction_info")),
-        }
-    }
-
-    /// Fetch all transaction receipts in a block for event decoding.
-    async fn transaction_infos_by_block(&self, block_num: i64) -> Result<Vec<TransactionInfo>> {
-        match self.inner_read() {
-            Some(inner) => inner.transaction_infos_by_block(block_num).await,
-            None => Err(bottom_of_the_stack("transaction_infos_by_block")),
-        }
-    }
-}
-
-/// A provider that wraps nothing has to answer the contract reads itself.
-///
-/// Only reachable from a hand-written provider that neither implements a read nor
-/// reports an [`inner_read`](ContractReadProvider::inner_read) to pass it to;
-/// [`RootProvider`] and [`SolidityProvider`] both answer all four.
-fn bottom_of_the_stack(method: &'static str) -> Error {
-    Error::local_usage_str(&format!(
-        "`{method}` reached a provider that implements neither it nor `inner_read`"
-    ))
 }
 
 /// The primary user-facing interface: reads, lazy operation builders, and
@@ -236,6 +173,9 @@ pub trait TronProvider: ContractReadProvider {
     }
 
     /// Fetch on-chain account state.
+    ///
+    /// Use [`AccountInfo::active_balance`] to distinguish an unactivated account
+    /// from an active account with a zero balance.
     async fn get_account(&self, address: Address) -> Result<AccountInfo> {
         match self.inner() {
             Some(inner) => inner.get_account(address).await,
@@ -251,8 +191,12 @@ pub trait TronProvider: ContractReadProvider {
         }
     }
 
-    /// Fetch a transaction by id, or `None` if the node has never seen it.
-    async fn get_transaction(&self, tx_id: TxId) -> Result<Option<SignedTransaction>> {
+    /// Fetch a transaction by ID, including any execution results returned by the node.
+    ///
+    /// Returns `None` if the node has no matching transaction. Use
+    /// [`Self::get_transaction_info`] for the receipt and [`Self::broadcast`] to
+    /// submit a [`SignedTransaction`].
+    async fn get_transaction(&self, tx_id: TxId) -> Result<Option<Transaction>> {
         match self.inner() {
             Some(inner) => inner.get_transaction(tx_id).await,
             None => self.transport().get_transaction_by_id(tx_id).await.map_err(Error::transport),
@@ -263,8 +207,14 @@ pub trait TronProvider: ContractReadProvider {
     ///
     /// Returns `None` if the node has not yet indexed the transaction.
     /// Use [`PendingTransaction::get_receipt`] to poll until confirmed.
+    ///
+    /// This stays on the provider error type. Contract code reads the same
+    /// receipt through [`ContractReadProvider::transaction_info`].
     async fn get_transaction_info(&self, tx_id: TxId) -> Result<Option<TransactionInfo>> {
-        self.transaction_info(tx_id).await
+        match self.inner() {
+            Some(inner) => inner.get_transaction_info(tx_id).await,
+            None => self.transport().get_transaction_info(tx_id).await.map_err(Error::transport),
+        }
     }
 
     /// Query delegations between two accounts (Stake 1.0, legacy).
@@ -358,6 +308,17 @@ pub trait TronProvider: ContractReadProvider {
         match self.inner() {
             Some(inner) => inner.get_contract_info(address).await,
             None => self.transport().get_contract_info(address).await.map_err(Error::transport),
+        }
+    }
+
+    /// Read contract Energy-sharing parameters.
+    #[doc(hidden)]
+    async fn contract_energy_policy(&self, address: Address) -> Result<ContractEnergyPolicy> {
+        match self.inner() {
+            Some(inner) => inner.contract_energy_policy(address).await,
+            None => {
+                self.transport().contract_energy_policy(address).await.map_err(Error::transport)
+            }
         }
     }
 
@@ -519,7 +480,7 @@ pub trait TronProvider: ContractReadProvider {
         address: Address,
         offset: i64,
         limit: i64,
-    ) -> Result<Vec<RawTransaction>> {
+    ) -> Result<Vec<Transaction>> {
         match self.inner() {
             Some(inner) => inner.get_transactions_from(address, offset, limit).await,
             None => self
@@ -536,7 +497,7 @@ pub trait TronProvider: ContractReadProvider {
         address: Address,
         offset: i64,
         limit: i64,
-    ) -> Result<Vec<RawTransaction>> {
+    ) -> Result<Vec<Transaction>> {
         match self.inner() {
             Some(inner) => inner.get_transactions_to(address, offset, limit).await,
             None => self
@@ -552,7 +513,14 @@ pub trait TronProvider: ContractReadProvider {
         &self,
         block_num: i64,
     ) -> Result<Vec<TransactionInfo>> {
-        self.transaction_infos_by_block(block_num).await
+        match self.inner() {
+            Some(inner) => inner.get_transaction_info_by_block_num(block_num).await,
+            None => self
+                .transport()
+                .get_transaction_info_by_block_num(block_num)
+                .await
+                .map_err(Error::transport),
+        }
     }
 
     /// Fetch the number of pending transactions.
@@ -564,7 +532,7 @@ pub trait TronProvider: ContractReadProvider {
     }
 
     /// Fetch a single pending transaction by id.
-    async fn get_transaction_from_pending(&self, tx_id: TxId) -> Result<RawTransaction> {
+    async fn get_transaction_from_pending(&self, tx_id: TxId) -> Result<Transaction> {
         match self.inner() {
             Some(inner) => inner.get_transaction_from_pending(tx_id).await,
             None => {
@@ -574,7 +542,7 @@ pub trait TronProvider: ContractReadProvider {
     }
 
     /// Fetch all pending transactions.
-    async fn get_pending_transactions(&self) -> Result<Vec<RawTransaction>> {
+    async fn get_pending_transactions(&self) -> Result<Vec<Transaction>> {
         match self.inner() {
             Some(inner) => inner.get_pending_transactions().await,
             None => self.transport().get_pending_transactions().await.map_err(Error::transport),
@@ -763,8 +731,8 @@ pub trait TronProvider: ContractReadProvider {
     /// # Example
     ///
     /// ```no_run
-    /// use tronz_provider::TronProvider as _;
-    /// # async fn run(provider: impl tronz_provider::TronProvider, sr: tronz_primitives::Address) -> tronz_provider::Result<()> {
+    /// use tron_provider::TronProvider as _;
+    /// # async fn run(provider: impl tron_provider::TronProvider, sr: tronz_primitives::Address) -> tron_provider::Result<()> {
     /// let pending = provider.vote_witness().vote(sr, 100).send().await?;
     /// # Ok(()) }
     /// ```
@@ -831,14 +799,29 @@ pub trait TronProvider: ContractReadProvider {
     /// [`estimate_gas`]: https://alloy.rs
     /// [`send_transaction`]: TronProvider::send_transaction
     async fn estimate_energy(&self, params: TriggerSmartContract) -> Result<i64> {
-        self.estimate_contract_energy(params).await
+        match self.inner() {
+            Some(inner) => inner.estimate_energy(params).await,
+            None => self.transport().estimate_energy(params).await.map_err(Error::transport),
+        }
     }
 
     /// Estimate the bandwidth (bytes) a signed transaction will consume on-chain.
     ///
     /// Includes java-tron's fixed transaction-result allowance.
     fn estimate_bandwidth(&self, tx: &SignedTransaction) -> u64 {
-        tx.encoded_len() + MAX_RESULT_SIZE_IN_TX
+        tx.estimate_bandwidth()
+    }
+
+    /// Estimate fees and resource shortfalls for an unsigned transfer, account
+    /// activation or contract call. Include every signature that will be broadcast.
+    ///
+    /// This queries current state and does not reserve resources or broadcast.
+    async fn preflight(
+        &self,
+        tx: &RawTransaction,
+        signature_count: u64,
+    ) -> Result<ResourcePreflight> {
+        preflight::preflight(self, tx, signature_count).await
     }
 
     /// Fill, sign, and broadcast a pre-built request.
@@ -877,11 +860,12 @@ pub trait TronProvider: ContractReadProvider {
     /// the transaction's id — the same as
     /// [`send_transaction`](Self::send_transaction) does.
     async fn broadcast(&self, tx: SignedTransaction) -> Result<PendingTransaction> {
+        tx.validate_for_broadcast().map_err(Error::local_usage)?;
         if let Some(inner) = self.inner() {
             return inner.broadcast(tx).await;
         }
 
-        let tx_id = tx.raw.tx_id();
+        let tx_id = tx.tx_id();
         self.transport()
             .broadcast_transaction(&tx)
             .await
@@ -901,14 +885,18 @@ mod tests {
     #[test]
     fn a_bandwidth_estimate_adds_the_result_allowance_to_the_wire_size() {
         let encoded = proto::Transaction {
-            raw_data: Some(proto::transaction::Raw::default()),
+            raw_data: Some(proto::transaction::Raw {
+                contract: vec![proto::transaction::Contract::default()],
+                ..Default::default()
+            }),
             ..Default::default()
         }
         .encode_to_vec();
-        let tx = SignedTransaction {
-            raw: RawTransaction::from_node_encoded(encoded, &[]).unwrap(),
-            signatures: Vec::new(),
-        };
+        let raw = RawTransaction::from_node_encoded(encoded, &[]).unwrap();
+        let mut signature = [1; 65];
+        signature[64] = 0;
+        let signature = tronz_primitives::RecoverableSignature::from_bytes(&signature).unwrap();
+        let tx = SignedTransaction::new(raw, vec![signature]).unwrap();
         let provider = RootProvider::new(MockTransport::new());
 
         assert_eq!(provider.estimate_bandwidth(&tx), tx.encoded_len() + 64);

@@ -1,27 +1,27 @@
 # tronz
 
-tronz connects applications to the TRON network.
-
-An idiomatic, async-first Rust SDK for TRON — inspired by [alloy](https://github.com/alloy-rs/alloy).
+`tronz` is an async Rust client for TRON gRPC. It exposes the providers from `tron-provider` and re-exports shared types, local signing APIs, and contract bindings from `tron-core`. Use `tronvia` for node HTTP APIs and TronGrid indexer queries.
 
 ## Installation
 
-Add the `tronz` crate:
+For the `0.6` release series on crates.io:
 
 ```sh
-cargo add tronz
+cargo add tronz@0.6
 ```
 
 Or in your `Cargo.toml`:
 
 ```toml
-tronz = "0.5"
+tronz = "0.6"
 ```
 
+Before the release is available, use `cargo add --path ../tronz/crates/tronz`
+from an application next to the `tronz` repository.
+
 The default features include the TLS-enabled gRPC provider, contract bindings,
-and local signing. The `full` feature adds mnemonic, keystore, and TIP-712
-signing on top; `signer-aws` stays opt-in because it needs an AWS account. A
-full list can be found in the
+and local signing. The `full` feature adds mnemonic, keystore, and TIP-712 signing support.
+Enable `signer-aws` for AWS KMS signing. See the full feature list in the
 [`tronz` crate's `Cargo.toml`](https://github.com/throgxyz/tronz/blob/main/crates/tronz/Cargo.toml).
 
 ## Examples
@@ -42,12 +42,15 @@ println!("Latest block: {} ({}ms)", block.number, block.timestamp);
 
 ### Sending TRX
 
+Set `TRON_PRIVATE_KEY` to a funded Nile testnet key and `TRON_RECIPIENT` to the
+recipient's TRON address.
+
 ```rust,no_run
 use tronz::{LocalSigner, ProviderBuilder, TronProvider, TRONGRID_NILE, parse_trx};
 
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-let signer = LocalSigner::from_hex("PRIVATE_KEY_HEX").expect("valid key");
-let from = signer.address();
+let signer = LocalSigner::from_hex(&std::env::var("TRON_PRIVATE_KEY")?)?;
+let recipient = std::env::var("TRON_RECIPIENT")?.parse()?;
 
 let provider = ProviderBuilder::new()
     .with_signer(signer)
@@ -56,13 +59,13 @@ let provider = ProviderBuilder::new()
 
 let pending = provider
     .send_trx()
-    .to(from)
+    .to(recipient)
     .amount(parse_trx("1")?)
     .send()
     .await?;
 
 let receipt = pending.get_receipt().await?;
-println!("Status: {:?}", receipt.status);
+println!("Status: {:?}", receipt.status());
 # Ok(())
 # }
 ```
@@ -92,11 +95,13 @@ println!("solidified in block {}", receipt.block_number);
 
 ### Type-safe contract bindings
 
-`tron_sol!` turns a Solidity interface into typed call and event builders. The
+Enable `contract` to use `tron_sol!` for typed call and event builders. The
 generated code resolves everything through this crate, so no Alloy dependency
 has to be added alongside it.
 
 ```rust,no_run
+# #[cfg(feature = "contract")]
+# mod contract_example {
 use tronz::{ProviderBuilder, TRONGRID_MAINNET, primitives::Address};
 
 tronz::tron_sol! {
@@ -115,34 +120,43 @@ async fn example() -> Result<(), Box<dyn std::error::Error>> {
     println!("balance: {balance}");
     Ok(())
 }
+# }
 # fn main() {}
 ```
 
-For more examples, see the [throgxyz/examples](https://github.com/throgxyz/examples) repository.
+For standalone examples using the published SDK, see [throgxyz/examples](https://github.com/throgxyz/examples).
+
+## Upgrading from an earlier release
+
+Applications using imports such as `tronz::ProviderBuilder`, `tronz::Address`,
+and `tronz::LocalSigner` can keep those imports. Cargo resolves the shared
+`tron-core` packages through the `tronz` dependency.
+
+- Use `tronz::providers` for provider APIs and enable `signer-aws` to use
+  `tronz::AwsSigner` if you previously imported the provider or AWS signer
+  packages directly.
+- Use `tronvia` in place of `provider-http`, `connect_http`, and `tronz::indexer`.
+- Use `AccountInfo::balance()` to read a balance. Transaction queries return
+  `Transaction` with the execution results supplied by the node. Construct a
+  `SignedTransaction` with `SignedTransaction::new` when preparing a broadcast.
 
 ## Crates
 
 | Crate | Description |
 |-------|-------------|
-| [`tronz`] | SDK facade for the commonly used crates and APIs |
-| [`tronz-abi`] | Native TRON ABI metadata and optional Alloy JSON ABI conversion |
-| [`tronz-primitives`] | `Address`, `Trx`, `ResourceCode`, signatures |
-| [`tronz-rpc-types`] | TRON domain types and protobuf messages, without a network stack |
-| [`tronz-signer`] | `TronSigner`, `TronSignerSync`, `TronNetworkWallet`, `TronWallet`, and `LocalSigner` |
-| [`tronz-provider`] | FullNode and SolidityNode transports/providers, fillers, and builders |
-| [`tronz-contract`] | TRC20 / TRC721 bindings, deployment, calls, and event filters |
-| [`tronz-sol-macro`] | `tron_sol!` procedural macro for provider-bound contract bindings |
-| [`tronz-signer-aws`] | AWS KMS signer (`signer-aws` feature) |
+| [`tronz`] | Public SDK crate and application entry point |
+| `tron-abi` | Native TRON ABI metadata and optional Alloy JSON ABI conversion |
+| `tron-primitives` | `Address`, `Trx`, `ResourceCode`, signatures |
+| `tron-rpc-types` | TRON domain types and protobuf messages |
+| `tron-signer` | `TronSigner`, `TronSignerSync`, `TronNetworkWallet`, `TronWallet`, and `LocalSigner` |
+| [`tron-provider`] | FullNode and SolidityNode transports/providers, fillers, and builders |
+| `tron-contract` | TRC20 / TRC721 bindings, deployment, calls, and event filters |
+| `tron-sol-macro` | `tron_sol!` procedural macro for provider-bound contract bindings |
+| [`tron-signer-aws`] | AWS KMS signer (`signer-aws` feature) |
 
 [`tronz`]: https://github.com/throgxyz/tronz/tree/main/crates/tronz
-[`tronz-abi`]: https://github.com/throgxyz/tronz/tree/main/crates/abi
-[`tronz-primitives`]: https://github.com/throgxyz/tronz/tree/main/crates/primitives
-[`tronz-rpc-types`]: https://github.com/throgxyz/tronz/tree/main/crates/rpc-types
-[`tronz-signer`]: https://github.com/throgxyz/tronz/tree/main/crates/signer
-[`tronz-provider`]: https://github.com/throgxyz/tronz/tree/main/crates/provider
-[`tronz-contract`]: https://github.com/throgxyz/tronz/tree/main/crates/contract
-[`tronz-sol-macro`]: https://github.com/throgxyz/tronz/tree/main/crates/sol-macro
-[`tronz-signer-aws`]: https://github.com/throgxyz/tronz/tree/main/crates/signer-aws
+[`tron-provider`]: https://github.com/throgxyz/tronz/tree/main/crates/provider
+[`tron-signer-aws`]: https://github.com/throgxyz/tronz/tree/main/crates/signer-aws
 
 ## Supported Rust Versions (MSRV)
 
