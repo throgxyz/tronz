@@ -67,13 +67,14 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 /// # use core::time::Duration;
 /// # use tron_provider::{PendingTransaction, PendingTransactionError};
 /// # async fn run(pending: PendingTransaction) -> Result<(), PendingTransactionError> {
+/// let tx_id = pending.tx_id();
 /// let receipt = pending
 ///     .with_poll_interval(Duration::from_secs(1))
 ///     .with_timeout(Duration::from_secs(30))
 ///     .require_success()
 ///     .get_receipt()
 ///     .await?;
-/// # let _ = receipt;
+/// assert_eq!(receipt.tx_id, tx_id);
 /// # Ok(()) }
 /// ```
 pub struct PendingTransaction {
@@ -148,12 +149,37 @@ impl PendingTransaction {
     ///
     /// FullNode inclusion is not final; use
     /// [`get_solidified_receipt`](Self::get_solidified_receipt) to wait for
-    /// irreversible state.
+    /// irreversible state. Save [`tx_id`](Self::tx_id) before waiting if you need
+    /// to look up the transaction after a timeout.
     pub async fn get_receipt(self) -> Result<TransactionInfo, PendingTransactionError> {
+        self.poll(|| self.provider.get_transaction_info(self.tx_id)).await
+    }
+
+    /// Poll a [`SolidityProvider`] until the transaction has solidified, then
+    /// return its receipt.
+    ///
+    /// Solidified state is irreversible, so this is the one to wait for when a
+    /// reorg would matter. It trails the head by roughly a minute.
+    pub async fn get_solidified_receipt(
+        &self,
+        solidity: &SolidityProvider,
+    ) -> Result<TransactionInfo, PendingTransactionError> {
+        self.poll(|| solidity.get_transaction_info(self.tx_id)).await
+    }
+
+    // Keep the last error outside the timeout so cancelling a slow RPC or a
+    // sleep does not discard the previous failure on either node.
+    async fn poll<F>(
+        &self,
+        mut lookup: impl FnMut() -> F,
+    ) -> Result<TransactionInfo, PendingTransactionError>
+    where
+        F: Future<Output = crate::Result<Option<TransactionInfo>>>,
+    {
         let mut last_error = None;
         let poll = async {
             loop {
-                match self.provider.get_transaction_info(self.tx_id).await {
+                match lookup().await {
                     Ok(Some(info)) => return Ok(info),
                     Ok(None) => tokio::time::sleep(self.interval).await,
                     // A node that cannot be reached says nothing about the
@@ -171,31 +197,6 @@ impl PendingTransaction {
         match tokio::time::timeout(self.timeout, poll).await {
             Ok(result) => self.check(result?),
             Err(_elapsed) => Err(PendingTransactionError::ConfirmationTimeout { last_error }),
-        }
-    }
-
-    /// Poll a [`SolidityProvider`] until the transaction has solidified, then
-    /// return its receipt.
-    ///
-    /// Solidified state is irreversible, so this is the one to wait for when a
-    /// reorg would matter. It trails the head by roughly a minute.
-    pub async fn get_solidified_receipt(
-        &self,
-        solidity: &SolidityProvider,
-    ) -> Result<TransactionInfo, PendingTransactionError> {
-        let poll = solidity.wait_for_transaction_with(self.tx_id, self.interval, u32::MAX);
-        self.deadline(poll).await
-    }
-
-    /// Run `poll` under the configured timeout, as a wall clock: the RPCs and the
-    /// waits between them are all spent from the same budget.
-    async fn deadline(
-        &self,
-        poll: impl Future<Output = Result<TransactionInfo, PendingTransactionError>>,
-    ) -> Result<TransactionInfo, PendingTransactionError> {
-        match tokio::time::timeout(self.timeout, poll).await {
-            Ok(result) => self.check(result?),
-            Err(_elapsed) => Err(PendingTransactionError::ConfirmationTimeout { last_error: None }),
         }
     }
 
@@ -337,6 +338,28 @@ mod tests {
         assert!(matches!(err, PendingTransactionError::ConfirmationTimeout { .. }));
         assert!(started.elapsed() < Duration::from_secs(5), "waited {:?}", started.elapsed());
     }
+
+    #[tokio::test]
+    async fn timeouts_preserve_last_error_on_both_nodes() {
+        let tx_id = TxId::from([9; 32]);
+        let full = MockTransport::new();
+        let solid = crate::transport::mock::MockSolidityTransport::new();
+        let busy = || crate::TransportErrorKind::rpc(crate::RpcStatusCode::Unavailable, "busy");
+        full.push_err::<Option<TransactionInfo>>("get_transaction_info", busy());
+        solid.push_err::<Option<TransactionInfo>>("get_transaction_info", busy());
+        let handle = PendingTransaction::new(RootProvider::new(full), tx_id)
+            .with_timeout(Duration::from_millis(30));
+        let solid_err =
+            handle.get_solidified_receipt(&SolidityProvider::new(solid)).await.unwrap_err();
+        let full_err = handle.get_receipt().await.unwrap_err();
+        for error in [full_err, solid_err] {
+            let PendingTransactionError::ConfirmationTimeout { last_error } = error else {
+                panic!("expected timeout");
+            };
+            assert!(last_error.unwrap().to_string().contains("busy"));
+        }
+    }
+
     #[test]
     fn an_attempt_count_becomes_the_equivalent_timeout() {
         let handle = pending(vec![]).with_poll_interval(Duration::from_secs(3)).with_attempts(20);

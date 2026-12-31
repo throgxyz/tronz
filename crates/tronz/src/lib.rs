@@ -17,8 +17,8 @@
 
 #[doc(no_inline)]
 pub use primitives::{
-    Address, RecoverableSignature, ResourceCode, Trc10Amount, Trx, U256, format_trx, hash_message,
-    parse_trx, recover_message_address, verify_message,
+    Address, B256, Bytes, RecoverableSignature, ResourceCode, Trc10Amount, Trx, TxId, U256,
+    format_trx, hash_message, parse_trx, recover_message_address, verify_message,
 };
 /// TRON addresses, amounts, resource codes, and signatures from `tron-primitives`.
 #[doc(inline)]

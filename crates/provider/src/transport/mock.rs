@@ -160,6 +160,7 @@ mock_transport! {
         fn get_now_block(&self) -> BlockInfo;
         fn get_block_by_number(&self, num: i64) -> Option<BlockInfo>;
         fn get_account(&self, address: Address) -> AccountInfo;
+        fn get_account_type(&self, address: Address) -> Option<i32>;
         fn get_account_resource(&self, address: Address) -> AccountResource;
         fn broadcast_transaction(&self, tx: &SignedTransaction) -> ();
         fn get_transaction_by_id(&self, tx_id: TxId) -> Option<Transaction>;
@@ -188,6 +189,7 @@ mock_transport! {
         fn get_chain_parameters(&self) -> HashMap<String, i64>;
         fn get_contract(&self, address: Address) -> SmartContractInfo;
         fn get_contract_info(&self, address: Address) -> SmartContractInfo;
+        fn find_contract_info(&self, address: Address) -> Option<SmartContractInfo>;
         fn list_witnesses(&self) -> Vec<WitnessInfo>;
         fn get_paginated_now_witness_list(&self, offset: i64, limit: i64) -> Vec<WitnessInfo>;
         fn proposal_create(&self, params: ProposalCreateContract) -> RawTransaction;
@@ -233,6 +235,8 @@ mock_transport! {
         fn get_transaction_info_by_block_num(&self, block_num: i64) -> Vec<TransactionInfo>;
         fn get_pending_size(&self) -> u64;
         fn get_transaction_from_pending(&self, tx_id: TxId) -> Transaction;
+        fn find_pending_transaction(&self, tx_id: TxId) -> Option<Transaction>;
+        fn get_pending_transaction_ids(&self) -> Vec<TxId>;
         fn get_pending_transactions(&self) -> Vec<Transaction>;
         fn get_transaction_sign_weight(&self, tx: &SignedTransaction) -> SignWeight;
         fn get_transaction_approved_list(&self, tx: &SignedTransaction) -> Vec<Address>;

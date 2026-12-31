@@ -345,7 +345,17 @@ impl EnergyFiller {
             return Ok(price);
         }
 
-        let price = provider.get_energy_price().await?;
+        // VMActuator and ReceiptCapsule use SUN_PER_ENERGY when the dynamic
+        // price is zero. Never cache a negative price from a malformed response.
+        let price = match provider.get_energy_price().await? {
+            0 => 100,
+            price if price < 0 => {
+                return Err(crate::Error::transport(crate::TransportErrorKind::Malformed(
+                    format!("negative energy price: {price}"),
+                )));
+            }
+            price => price,
+        };
         *cached = Some((price, Instant::now()));
         Ok(price)
     }
@@ -390,7 +400,7 @@ impl EnergyFiller {
         // theirs and the margin should be able to wrap around. Clamped before
         // narrowing, so the bounds hold whatever it came to.
         let scale = 100 + i128::from(self.margin_percent);
-        let sun = (energy >= 0 && price >= 0)
+        let sun = (energy >= 0)
             .then(|| i128::from(energy).checked_mul(i128::from(price))?.checked_mul(scale))
             .flatten()
             .ok_or_else(|| {
@@ -919,6 +929,20 @@ mod tests {
         );
         mock.push_ok("get_energy_prices", "0:100,1613044800000:420".to_owned());
         (provider, mock)
+    }
+
+    #[tokio::test]
+    async fn energy_filler_rejects_negative_prices_without_caching_and_uses_vm_default_for_zero() {
+        let (provider, mock) = mock_provider();
+        mock.push_ok("estimate_energy", 20_i64)
+            .push_ok("estimate_energy", 20_i64)
+            .push_ok("get_energy_prices", "0:-1".to_owned())
+            .push_ok("get_energy_prices", "0:0".to_owned());
+        let filler = EnergyFiller::new();
+        let err = filler.fill(trigger_request(), &provider).await.unwrap_err();
+        assert!(matches!(err.as_transport_err(), Some(crate::TransportErrorKind::Malformed(_))));
+        let filled = filler.fill(trigger_request(), &provider).await.unwrap();
+        assert_eq!(filled.fee_limit, Some(Trx::from_sun_unchecked(2400)));
     }
 
     #[tokio::test]

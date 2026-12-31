@@ -313,20 +313,16 @@ where
     #[error("local usage error: {0}")]
     LocalUsageError(#[source] Box<dyn StdError + Send + Sync + 'static>),
 
-    /// A signed transaction went out, but the node's answer did not come back.
+    /// A broadcast left the transaction's outcome unknown.
     ///
-    /// Whether the transaction was accepted is unknown: the broadcast may not have
-    /// arrived, or the reply may have been lost on the way back. Nothing is retried,
-    /// since a second broadcast cannot be told apart from a node that took the first
-    /// one — so the id is carried here instead, to be looked up.
+    /// The request or reply may have been lost, or the node may have reported
+    /// a duplicate ID. A duplicate can come from the node's cache before it
+    /// finishes validating the transaction. The SDK does not retry a broadcast.
     ///
-    /// A node that answers with the transaction settles the question. A node that has
-    /// never heard of it does not: it may not have indexed it yet, may be behind, or
-    /// may not be the node the transaction reached. The way out is the expiry the
-    /// transaction was built with — once it has passed, the transaction can no longer
-    /// be included by anyone, and only then is building a replacement safe. Before
-    /// then, keep asking, and prefer re-broadcasting the same signed bytes to signing
-    /// a new transaction that could be included alongside the first.
+    /// Look up the ID and receipt before deciding whether to submit another
+    /// transaction. A node can lag behind or miss a transaction that reached
+    /// another node. Signing a replacement while the original can still be
+    /// included risks executing both transactions.
     ///
     /// ```no_run
     /// # async fn recover(
@@ -449,7 +445,7 @@ impl RpcError<TransportErrorKind> {
     /// reverse costs only a lookup.
     pub(crate) fn broadcast(tx_id: TxId, source: TransportErrorKind) -> Self {
         let refused = match &source {
-            // The node replied `Return { result: false }`.
+            // A duplicate ID was already mapped to RpcStatusCode::AlreadyExists.
             TransportErrorKind::NodeError(_) => true,
             // Never reached the point of being applied.
             TransportErrorKind::Rpc { code, .. } => matches!(
