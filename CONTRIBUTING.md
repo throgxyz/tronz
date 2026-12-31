@@ -6,7 +6,7 @@ Thank you for your interest in contributing!
 
 1. Fork the repository and clone it locally.
 2. Install a recent stable Rust toolchain (`rustup update stable`).
-3. Build and test the workspace. Cargo downloads the `tron-core` packages from crates.io.
+3. Build and test the workspace. Cargo downloads the shared `tron-core` 0.7 crates from crates.io.
 
 ```bash
 cargo build --workspace --locked
@@ -15,12 +15,13 @@ cargo test --workspace --locked
 
 ### Regenerating protobuf bindings
 
-Install `protoc` and check out the schema revision recorded in `tron-core.rev`.
-From the `tronz` checkout:
+Only code generation needs the sibling `tron-core` checkout. Install `protoc`
+and clone `https://github.com/throgxyz/tron-core.git` into `../tron-core` if
+it is missing. Check that the schema and generated messages match the pinned
+Core revision before checking the generated gRPC bindings.
 
 ```bash
-git clone https://github.com/throgxyz/tron-core.git ../tron-core
-git -C ../tron-core checkout --detach "$(cat tron-core.rev)"
+git -C ../tron-core diff --exit-code "$(cat tron-core.rev)" -- crates/rpc-types/proto crates/rpc-types/src/generated
 cargo codegen --check
 ```
 
@@ -94,7 +95,26 @@ Publish the required `tron-*` dependency versions from `tron-core` before
 releasing a `tronz` version that uses them. Cargo resolves those dependencies
 from crates.io when packaging the SDK.
 
-One-time repository setup:
+### Dependency checks for 0.7
+
+Run `cargo deny check` and `cargo tree --locked --workspace --all-features -i pin-utils`.
+The locked AWS signer dependencies bring in `pin-utils 0.1.0`, reported as
+unmaintained by [RUSTSEC-2026-0441](https://rustsec.org/advisories/RUSTSEC-2026-0441.html).
+The workspace checks include `tron-signer-aws` and its KMS and test dependencies.
+`deny.toml` exempts this maintenance notice by ID. Other advisories still apply.
+
+| Smithy package | Locked version | First newer release without pin-utils |
+|---|---|---|
+| aws-smithy-http | 0.63.6 | 0.64.2 |
+| aws-smithy-runtime | 1.11.3 | 1.16.1 |
+| aws-smithy-types | 1.5.0 | 1.9.0 |
+
+These newer releases require Rust 1.94.1. Recheck the KMS and AWS config
+dependency trees when a compatible backport becomes available or the workspace
+moves beyond Rust 1.91.1. Remove the exception once all three paths are clear,
+then rerun the MSRV build and advisory check.
+
+### One-time repository setup
 
 1. Enable **Allow GitHub Actions to create and approve pull requests**.
 2. Create a `crates-io` GitHub environment.

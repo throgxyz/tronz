@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Use the published Core 0.7 crates for the gRPC provider, SDK, AWS signer and test server. Applications using signing key types directly should align with k256 0.14.
+- Update AWS KMS signature normalization for the new ECDSA API.
+
+### Fixed
+
+- Preserve the transaction ID and last polling error on contract confirmation timeouts.
+
 ## [0.6.0](https://github.com/throgxyz/tronz/compare/v0.5.2...v0.6.0) - 2026-12-07
 
 ### Changed

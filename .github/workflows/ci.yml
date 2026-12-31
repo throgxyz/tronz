@@ -53,7 +53,7 @@ jobs:
       # MSRV: only build, do not run tests (nextest requires a newer Rust)
       - name: build (MSRV)
         if: ${{ matrix.rust == '1.91.1' }}
-        run: cargo build --workspace ${{ matrix.flags }}
+        run: cargo build --workspace --locked ${{ matrix.flags }}
       - name: Install cargo-nextest
         if: ${{ matrix.rust != '1.91.1' }}
         uses: taiki-e/install-action@1ed6d7be6168f6c9046541087ff549b6bc581fdf # v2.87.2
@@ -61,7 +61,7 @@ jobs:
           tool: nextest
       - name: test
         if: ${{ matrix.rust != '1.91.1' }}
-        run: cargo nextest run --workspace ${{ matrix.flags }}
+        run: cargo nextest run --workspace --locked ${{ matrix.flags }}
 
   doctest:
     runs-on: ubuntu-latest
@@ -84,8 +84,8 @@ jobs:
         with:
           cache-on-failure: true
       - run: cargo codegen --check
-      - run: cargo test --workspace --doc
-      - run: cargo test --all-features --workspace --doc
+      - run: cargo test --workspace --locked --doc
+      - run: cargo test --all-features --workspace --locked --doc
         env:
           RUSTDOCFLAGS: --cfg tronz_workspace_docs
       - run: cargo test -p tronz --no-default-features --features provider-grpc --locked
@@ -238,7 +238,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           cache-on-failure: true
-      - run: cargo clippy --workspace --all-targets --all-features
+      - run: cargo clippy --workspace --locked --all-targets --all-features
         env:
           RUSTFLAGS: -Dwarnings
 

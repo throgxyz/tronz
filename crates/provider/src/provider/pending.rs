@@ -215,16 +215,20 @@ impl tronz_contract::PendingContractTx for PendingTransaction {
 
     async fn get_receipt(mut self) -> tronz_contract::Result<TransactionInfo> {
         self.require_success = false;
-        PendingTransaction::get_receipt(self).await.map_err(pending_to_contract)
+        let tx_id = self.tx_id();
+        PendingTransaction::get_receipt(self).await.map_err(|err| pending_to_contract(tx_id, err))
     }
 }
 
-fn pending_to_contract(err: PendingTransactionError) -> tronz_contract::ContractError {
+fn pending_to_contract(tx_id: TxId, err: PendingTransactionError) -> tronz_contract::ContractError {
     use tronz_contract::ContractError;
 
     match err {
         PendingTransactionError::ConfirmationTimeout { last_error } => {
-            ContractError::ConfirmationTimeout { last_error: last_error.map(|err| err.to_string()) }
+            ContractError::ConfirmationTimeout {
+                tx_id,
+                last_error: last_error.map(|err| err.to_string()),
+            }
         }
         PendingTransactionError::Reverted(info) => ContractError::ExecutionFailed(info),
         PendingTransactionError::Transport(err) => ContractError::from_transport(err.to_string()),
@@ -346,6 +350,34 @@ mod tests {
         let handle = PendingTransaction::new(RootProvider::new(MockTransport::new()), tx_id);
 
         assert_eq!(tronz_contract::PendingContractTx::tx_id(&handle), tx_id);
+    }
+
+    #[tokio::test]
+    async fn contract_timeout_preserves_transaction_id_and_optional_polling_error() {
+        let tx_id = TxId::from([7; 32]);
+        for failed in [false, true] {
+            let transport = MockTransport::new();
+            if failed {
+                transport.push_err::<Option<TransactionInfo>>(
+                    "get_transaction_info",
+                    crate::TransportErrorKind::rpc(crate::RpcStatusCode::Unavailable, "busy"),
+                );
+            } else {
+                transport.push_ok("get_transaction_info", None::<TransactionInfo>);
+            }
+            let handle = PendingTransaction::new(RootProvider::new(transport), tx_id)
+                .with_poll_interval(Duration::from_secs(30))
+                .with_timeout(Duration::from_millis(50));
+            let err = tronz_contract::PendingContractTx::get_receipt(handle).await.unwrap_err();
+            assert_eq!(err.tx_id(), Some(tx_id));
+            let tronz_contract::ContractError::ConfirmationTimeout { last_error, .. } = err else {
+                panic!("expected a confirmation timeout");
+            };
+            assert_eq!(last_error.is_some(), failed);
+            if let Some(message) = last_error {
+                assert!(message.contains("busy"));
+            }
+        }
     }
 
     #[tokio::test]
