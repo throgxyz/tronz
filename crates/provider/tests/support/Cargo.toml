@@ -13,7 +13,7 @@ publish = false
 [dependencies]
 tonic        = { version = "0.14", default-features = false, features = ["transport", "codegen", "server", "router"] }
 tonic-prost  = { version = "0.14" }
-tron-rpc-types = { version = "0.6.0", default-features = false }
+tron-rpc-types = { version = "0.7.0", default-features = false }
 tokio        = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 

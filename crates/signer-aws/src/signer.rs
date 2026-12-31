@@ -168,7 +168,7 @@ fn decode_pubkey(resp: GetPublicKeyOutput) -> Result<VerifyingKey, AwsSignerErro
 fn decode_signature(resp: SignOutput) -> Result<ecdsa::Signature, AwsSignerError> {
     let raw = resp.signature.as_ref().ok_or(AwsSignerError::SignatureNotFound)?;
     let sig = ecdsa::Signature::from_der(raw.as_ref())?;
-    Ok(sig.normalize_s().unwrap_or(sig))
+    Ok(sig.normalize_s())
 }
 
 /// Recover an rsig from a signature under a known key by trial/error.
@@ -204,6 +204,21 @@ fn check_candidate(sig: &RecoverableSignature, hash: &B256, expected: &Verifying
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kms_der_signature_recovers_expected_signer() {
+        let key = ecdsa::SigningKey::from_slice(&[1; 32]).unwrap();
+        let digest = B256::repeat_byte(0xab);
+        let (sig, _) = key.sign_prehash_recoverable(digest.as_slice());
+        let output = SignOutput::builder().signature(Blob::new(sig.to_der().as_bytes())).build();
+        let decoded = decode_signature(output).unwrap();
+        let recovered =
+            sig_from_digest_bytes_trial_recovery(decoded, &digest, key.verifying_key()).unwrap();
+        assert_eq!(
+            recovered.recover_address_from_prehash(digest).unwrap(),
+            Address::from_public_key(key.verifying_key())
+        );
+    }
 
     #[tokio::test]
     #[ignore]

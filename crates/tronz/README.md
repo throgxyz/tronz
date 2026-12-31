@@ -4,16 +4,16 @@
 
 ## Installation
 
-For the `0.6` release series on crates.io:
+For the `0.7` release series on crates.io:
 
 ```sh
-cargo add tronz@0.6
+cargo add tronz@0.7
 ```
 
 Or in your `Cargo.toml`:
 
 ```toml
-tronz = "0.6"
+tronz = "0.7"
 ```
 
 Before the release is available, use `cargo add --path ../tronz/crates/tronz`

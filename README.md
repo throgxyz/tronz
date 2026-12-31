@@ -49,21 +49,21 @@ and maintenance.
 
 ## Installation
 
-For the `0.6` release series on crates.io:
+For the `0.7` release series on crates.io:
 
 ```sh
-cargo add tronz@0.6
+cargo add tronz@0.7
 ```
 
 Or add it to your `Cargo.toml` manually:
 
 ```toml
 [dependencies]
-tronz = "0.6"
+tronz = "0.7"
 ```
 
-Before the `0.6` release is available, add the SDK from a local checkout. For
-an application next to the `tronz` repository, run this from the application directory.
+For local development, run the following command from an application next to the
+`tronz` repository. Cargo downloads the shared Core 0.7 crates from crates.io.
 
 ```sh
 cargo add --path ../tronz/crates/tronz
@@ -212,6 +212,11 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
+When polling through `PendingContractTx`, `get_receipt()` returns the receipt even
+if execution failed. Use `get_successful_receipt()` when later operations depend
+on successful execution. On a confirmation timeout, `ContractError::tx_id()`
+returns the transaction ID so you can resume polling before deciding whether to retry.
+
 ### Stake TRX and delegate energy
 
 ```rust,no_run
@@ -234,6 +239,7 @@ async fn main() -> anyhow::Result<()> {
         .resource(ResourceCode::Energy)
         .send()
         .await?
+        .require_success()
         .get_receipt()
         .await?;
 
@@ -245,6 +251,7 @@ async fn main() -> anyhow::Result<()> {
         .to(receiver)
         .send()
         .await?
+        .require_success()
         .get_receipt()
         .await?;
 
