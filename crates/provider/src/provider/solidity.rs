@@ -118,6 +118,11 @@ impl SolidityProvider {
         self.inner.get_transaction_by_id(tx_id).await.map_err(ProviderError::transport)
     }
 
+    /// Alias for [`get_transaction`](Self::get_transaction).
+    pub async fn get_transaction_by_id(&self, tx_id: TxId) -> Result<Option<Transaction>> {
+        self.get_transaction(tx_id).await
+    }
+
     /// Fetch a transaction's receipt from solidified state.
     ///
     /// Returns `None` until the transaction has solidified — this is the signal
@@ -201,12 +206,30 @@ impl SolidityProvider {
         self.inner.get_delegated_resource(from, to).await.map_err(ProviderError::transport)
     }
 
+    /// Explicit Stake 2.0 alias for [`get_delegated_resource`](Self::get_delegated_resource).
+    pub async fn get_delegated_resource_v2(
+        &self,
+        from: Address,
+        to: Address,
+    ) -> Result<Vec<DelegatedResource>> {
+        self.get_delegated_resource(from, to).await
+    }
+
     /// Query the delegation index for an account from solidified state (Stake 2.0).
     pub async fn get_delegated_resource_index(
         &self,
         address: Address,
     ) -> Result<DelegatedResourceIndex> {
         self.inner.get_delegated_resource_index(address).await.map_err(ProviderError::transport)
+    }
+
+    /// Explicit Stake 2.0 alias for
+    /// [`get_delegated_resource_index`](Self::get_delegated_resource_index).
+    pub async fn get_delegated_resource_index_v2(
+        &self,
+        address: Address,
+    ) -> Result<DelegatedResourceIndex> {
+        self.get_delegated_resource_index(address).await
     }
 
     /// Query the max amount still delegatable for a resource from solidified state.
@@ -348,10 +371,15 @@ impl SolidityProviderBuilder {
         self
     }
 
-    /// Optionally set the TronGrid API key.
+    /// Set the TronGrid API key if present. None preserves the current key.
     pub fn maybe_api_key(mut self, key: Option<impl Into<String>>) -> Self {
         self.inner = self.inner.maybe_api_key(key);
         self
+    }
+
+    /// Set the TronGrid API key. Use HTTPS when sending credentials.
+    pub fn with_api_key(self, key: impl Into<String>) -> Self {
+        self.maybe_api_key(Some(key))
     }
 
     /// Connect using the accumulated configuration.

@@ -6,12 +6,11 @@ exclude  = ["crates/provider/tests/support"]
 resolver = "2"
 
 [workspace.package]
-version      = "0.7.0"
+version      = "0.7.1"
 edition      = "2024"
 rust-version = "1.91.1"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/throgxyz/tronz"
-readme       = "README.md"
 
 [workspace.dependencies]
 # Shared crates from tron-core
@@ -20,24 +19,10 @@ tronz-abi         = { package = "tron-abi", version = "0.7.0", default-features 
 tronz-signer      = { package = "tron-signer", version = "0.7.0", default-features = false }
 tronz-rpc-types   = { package = "tron-rpc-types", version = "0.7.0", default-features = false }
 tronz-contract    = { package = "tron-contract", version = "0.7.0", default-features = false }
-tronz-sol-macro   = { package = "tron-sol-macro", version = "0.7.0" }
 
 # Local workspace crates
-tron-signer-aws   = { path = "crates/signer-aws", version = "0.7.0", default-features = false }
-tron-provider    = { path = "crates/provider", version = "0.7.0", default-features = false }
-
-# alloy (reused directly)
-alloy-primitives = { version = "1.8.1", default-features = false, features = ["std", "serde"] }
-alloy-sol-types  = { version = "1.8.1", default-features = false, features = ["std"] }
-alloy-sol-macro  = { version = "1.8.1", default-features = false }
-alloy-dyn-abi    = { version = "1.8.1", default-features = false, features = ["std"] }
-alloy-json-abi   = { version = "1.8.1", default-features = false, features = ["std"] }
-
-# proc-macro (for tron_sol!)
-syn          = { version = "3", features = ["full", "extra-traits"] }
-syn-solidity = { version = "1.8.1" }
-quote        = { version = "1" }
-proc-macro2  = { version = "1" }
+tron-signer-aws   = { path = "crates/signer-aws", version = "0.7.1", default-features = false }
+tron-provider    = { path = "crates/provider", version = "0.7.1", default-features = false }
 
 # aws kms signer
 aws-sdk-kms = { version = "1", default-features = false }
@@ -46,19 +31,6 @@ spki        = { version = "0.8", default-features = false, features = ["std"] }
 
 # crypto
 k256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
-sha2 = { version = "0.11", default-features = false }
-sha3 = { version = "0.12", default-features = false }
-bs58        = { version = "0.5",  features = ["check"] }
-coins-bip32 = { version = "0.17.2", default-features = false }
-coins-bip39 = { version = "0.17.2", default-features = false, features = ["english"] }
-zeroize     = { version = "1.8.1", default-features = false }
-
-# keystore
-scrypt = { version = "0.12", default-features = false }
-pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
-aes    = { version = "0.9",  default-features = false }
-ctr    = { version = "0.10", default-features = false }
-uuid   = { version = "1",    default-features = false, features = ["v4"] }
 
 # proto / grpc
 prost       = { version = "0.14" }
@@ -78,5 +50,4 @@ thiserror = { version = "2" }
 # misc
 tracing = { version = "0.1" }
 hex     = { version = "0.4" }
-rand    = { version = "0.10" }
 fastrand = { version = "2" }

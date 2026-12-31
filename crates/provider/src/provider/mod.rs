@@ -42,7 +42,22 @@ use crate::{
 
 /// The most recent price out of a `timestamp:sun,timestamp:sun,…` schedule.
 pub(crate) fn latest_price(schedule: &str) -> Option<i64> {
-    schedule.rsplit(',').find_map(|entry| entry.rsplit_once(':')?.1.trim().parse().ok())
+    fn number(raw: &str) -> Option<i64> {
+        let raw = raw.trim();
+        raw.bytes().all(|b| b.is_ascii_digit()).then(|| raw.parse().ok())?
+    }
+    let mut previous = 0;
+    let mut latest = None;
+    for entry in schedule.split(',') {
+        let (timestamp, price) = entry.split_once(':')?;
+        let timestamp = number(timestamp)?;
+        if timestamp < previous {
+            return None;
+        }
+        previous = timestamp;
+        latest = Some(number(price)?);
+    }
+    latest
 }
 
 /// Route a request's contract to the transport call that builds it, then apply
@@ -183,6 +198,14 @@ pub trait TronProvider: ContractReadProvider {
         }
     }
 
+    /// Return the raw account type, or None for an unactivated address.
+    async fn get_account_type(&self, address: Address) -> Result<Option<i32>> {
+        match self.inner() {
+            Some(inner) => inner.get_account_type(address).await,
+            None => self.transport().get_account_type(address).await.map_err(Error::transport),
+        }
+    }
+
     /// Fetch account resource usage.
     async fn get_account_resource(&self, address: Address) -> Result<AccountResource> {
         match self.inner() {
@@ -201,6 +224,11 @@ pub trait TronProvider: ContractReadProvider {
             Some(inner) => inner.get_transaction(tx_id).await,
             None => self.transport().get_transaction_by_id(tx_id).await.map_err(Error::transport),
         }
+    }
+
+    /// Alias for [`get_transaction`](Self::get_transaction).
+    async fn get_transaction_by_id(&self, tx_id: TxId) -> Result<Option<Transaction>> {
+        self.get_transaction(tx_id).await
     }
 
     /// Fetch a transaction's receipt/info.
@@ -260,6 +288,15 @@ pub trait TronProvider: ContractReadProvider {
         }
     }
 
+    /// Explicit Stake 2.0 alias for [`get_delegated_resource`](Self::get_delegated_resource).
+    async fn get_delegated_resource_v2(
+        &self,
+        from: Address,
+        to: Address,
+    ) -> Result<Vec<DelegatedResource>> {
+        self.get_delegated_resource(from, to).await
+    }
+
     /// Query the delegation index for an account (Stake 2.0).
     async fn get_delegated_resource_index(
         &self,
@@ -273,6 +310,15 @@ pub trait TronProvider: ContractReadProvider {
                 .await
                 .map_err(Error::transport),
         }
+    }
+
+    /// Explicit Stake 2.0 alias for
+    /// [`get_delegated_resource_index`](Self::get_delegated_resource_index).
+    async fn get_delegated_resource_index_v2(
+        &self,
+        address: Address,
+    ) -> Result<DelegatedResourceIndex> {
+        self.get_delegated_resource_index(address).await
     }
 
     /// Query the max amount still delegatable for a resource.
@@ -308,6 +354,14 @@ pub trait TronProvider: ContractReadProvider {
         match self.inner() {
             Some(inner) => inner.get_contract_info(address).await,
             None => self.transport().get_contract_info(address).await.map_err(Error::transport),
+        }
+    }
+
+    /// Look up deployed metadata, returning None for an empty contract response.
+    async fn find_contract_info(&self, address: Address) -> Result<Option<SmartContractInfo>> {
+        match self.inner() {
+            Some(inner) => inner.find_contract_info(address).await,
+            None => self.transport().find_contract_info(address).await.map_err(Error::transport),
         }
     }
 
@@ -378,7 +432,7 @@ pub trait TronProvider: ContractReadProvider {
         })
     }
 
-    /// Fetch the memo fee schedule.
+    /// Fetch the current memo fee in sun.
     async fn get_memo_fee(&self) -> Result<u64> {
         match self.inner() {
             Some(inner) => inner.get_memo_fee().await,
@@ -462,6 +516,12 @@ pub trait TronProvider: ContractReadProvider {
         }
     }
 
+    /// Fetch blocks in `[start, end)`, up to 100 heights, using
+    /// [`get_blocks_by_limit`](Self::get_blocks_by_limit).
+    async fn get_blocks_by_range(&self, start: i64, end: i64) -> Result<Vec<BlockInfo>> {
+        self.get_blocks_by_limit(start, end).await
+    }
+
     /// Count transactions in a block by block number.
     async fn get_transaction_count_by_block_num(&self, block_num: i64) -> Result<u64> {
         match self.inner() {
@@ -538,6 +598,24 @@ pub trait TronProvider: ContractReadProvider {
             None => {
                 self.transport().get_transaction_from_pending(tx_id).await.map_err(Error::transport)
             }
+        }
+    }
+
+    /// Look up a pending transaction, returning None if it left the pool.
+    async fn find_pending_transaction(&self, tx_id: TxId) -> Result<Option<Transaction>> {
+        match self.inner() {
+            Some(inner) => inner.find_pending_transaction(tx_id).await,
+            None => {
+                self.transport().find_pending_transaction(tx_id).await.map_err(Error::transport)
+            }
+        }
+    }
+
+    /// Fetch pending transaction IDs without issuing a separate RPC per transaction.
+    async fn get_pending_transaction_ids(&self) -> Result<Vec<TxId>> {
+        match self.inner() {
+            Some(inner) => inner.get_pending_transaction_ids().await,
+            None => self.transport().get_pending_transaction_ids().await.map_err(Error::transport),
         }
     }
 
@@ -812,8 +890,10 @@ pub trait TronProvider: ContractReadProvider {
         tx.estimate_bandwidth()
     }
 
-    /// Estimate fees and resource shortfalls for an unsigned transfer, account
-    /// activation or contract call. Include every signature that will be broadcast.
+    /// Estimate fees and resource shortfalls for TRX and TRC10 transfers, account
+    /// creation, smart contract calls, and Stake 2.0 operations (freeze, unfreeze,
+    /// delegate, undelegate, withdraw expired unfreezes).
+    /// Include every signature that will be broadcast.
     ///
     /// This queries current state and does not reserve resources or broadcast.
     async fn preflight(
@@ -881,6 +961,51 @@ mod tests {
 
     use super::*;
     use crate::{RootProvider, transport::mock::MockTransport};
+
+    #[tokio::test]
+    async fn full_and_solidity_reads_use_their_expected_transport_routes() {
+        use crate::{ext::Trc10Api, transport::mock::MockSolidityTransport, types::AssetInfo};
+        let full = MockTransport::new();
+        let solid = MockSolidityTransport::new();
+        let owner = Address::ZERO;
+        let id = TxId::from([1; 32]);
+        let index = tronz_rpc_types::codec::delegated_resource_index_from_proto(
+            proto::DelegatedResourceAccountIndex {
+                account: owner.as_bytes().to_vec(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        full.push_ok("get_asset_issue_by_id", None::<AssetInfo>)
+            .push_ok("get_paginated_asset_issue_list", Vec::<AssetInfo>::new())
+            .push_ok("get_pending_transaction_ids", vec![id])
+            .push_ok("get_blocks_by_limit", Vec::<BlockInfo>::new())
+            .push_ok("get_chain_parameters", HashMap::<String, i64>::new());
+        full.push_ok("get_transaction_by_id", None::<Transaction>)
+            .push_ok("get_transaction_info_by_block_num", Vec::<TransactionInfo>::new())
+            .push_ok("get_delegated_resource", Vec::<DelegatedResource>::new())
+            .push_ok("get_delegated_resource_index", index.clone());
+        solid
+            .push_ok("get_transaction_by_id", None::<Transaction>)
+            .push_ok("get_transaction_info_by_block_num", Vec::<TransactionInfo>::new())
+            .push_ok("get_delegated_resource", Vec::<DelegatedResource>::new())
+            .push_ok("get_delegated_resource_index", index);
+        let provider = ProviderBuilder::new().connect_transport(full);
+        let solidity = SolidityProvider::new(solid);
+        assert!(provider.get_asset_info("123").await.unwrap().is_none());
+        assert!(provider.get_asset_issue_list(0, 1).await.unwrap().is_empty());
+        assert_eq!(provider.get_pending_transaction_ids().await.unwrap(), vec![id]);
+        assert!(provider.get_blocks_by_range(1, 2).await.unwrap().is_empty());
+        assert!(provider.chain_parameters().await.unwrap().is_empty());
+        assert!(provider.get_transaction_by_id(id).await.unwrap().is_none());
+        assert!(solidity.get_transaction_by_id(id).await.unwrap().is_none());
+        assert!(provider.get_transaction_info_by_block_num(1).await.unwrap().is_empty());
+        assert!(solidity.get_transaction_info_by_block_num(1).await.unwrap().is_empty());
+        assert!(provider.get_delegated_resource_v2(owner, owner).await.unwrap().is_empty());
+        assert!(solidity.get_delegated_resource_v2(owner, owner).await.unwrap().is_empty());
+        assert_eq!(provider.get_delegated_resource_index_v2(owner).await.unwrap().account, owner);
+        assert_eq!(solidity.get_delegated_resource_index_v2(owner).await.unwrap().account, owner);
+    }
 
     #[test]
     fn a_bandwidth_estimate_adds_the_result_allowance_to_the_wire_size() {

@@ -3,7 +3,7 @@
 use std::{collections::HashMap, future::Future, time::Duration};
 
 use async_trait::async_trait;
-use futures::future::try_join_all;
+use futures::{StreamExt, TryStreamExt, stream};
 use prost::Message as _;
 use tronz_primitives::{Address, B256, ResourceCode, Trx, TxId};
 
@@ -90,10 +90,17 @@ impl GrpcTransportBuilder {
         self
     }
 
-    /// Optionally set the TronGrid API key.
+    /// Set the TronGrid API key if present. None preserves the current key.
     pub fn maybe_api_key(mut self, key: Option<impl Into<String>>) -> Self {
-        self.config.api_key = key.map(Into::into);
+        if let Some(key) = key {
+            self.config.api_key = Some(key.into());
+        }
         self
+    }
+
+    /// Set the TronGrid API key. Use HTTPS when sending credentials.
+    pub fn with_api_key(self, key: impl Into<String>) -> Self {
+        self.maybe_api_key(Some(key))
     }
 
     /// Connect using the accumulated configuration.
@@ -241,30 +248,6 @@ fn signed_to_proto(tx: &SignedTransaction) -> Result<proto::Transaction, Transpo
     Ok(tx.to_proto()?)
 }
 
-/// Decode a lowercase hex string into bytes using only the standard library.
-fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
-    if !s.len().is_multiple_of(2) {
-        return Err("odd number of hex digits".into());
-    }
-    s.as_bytes()
-        .chunks(2)
-        .map(|chunk| {
-            let hi = hex_digit(chunk[0])?;
-            let lo = hex_digit(chunk[1])?;
-            Ok((hi << 4) | lo)
-        })
-        .collect()
-}
-
-fn hex_digit(b: u8) -> Result<u8, String> {
-    match b {
-        b'0'..=b'9' => Ok(b - b'0'),
-        b'a'..=b'f' => Ok(b - b'a' + 10),
-        b'A'..=b'F' => Ok(b - b'A' + 10),
-        _ => Err(format!("invalid hex character: {}", b as char)),
-    }
-}
-
 /// Route a unary gRPC call through [`GrpcTransport::call_with_retry`].
 ///
 /// - `$client`: client accessor — `wallet_client`, `wallet_extension_client`, or `database_client`.
@@ -328,7 +311,7 @@ impl TronTransport for GrpcTransport {
     }
 
     async fn get_block_by_number(&self, num: i64) -> TransportResult<Option<BlockInfo>> {
-        let req = proto::NumberMessage { num };
+        let req = super::block_height(num)?;
         let block: light_block::BlockSummaryProto = self
             .wallet_unary(
                 req,
@@ -337,13 +320,22 @@ impl TronTransport for GrpcTransport {
                 "get_block_by_number",
             )
             .await?;
-        Ok(block.into_block_lookup(None)?)
+        super::block_at_height(block, num)
     }
 
     async fn get_account(&self, address: Address) -> TransportResult<AccountInfo> {
         let req = proto::Account { address: address.as_bytes().to_vec(), ..Default::default() };
         let account = retry_unary!(self, wallet_client, get_account, req)?;
         Ok(codec::account_from_proto(account, address)?)
+    }
+
+    async fn get_account_type(&self, address: Address) -> TransportResult<Option<i32>> {
+        let req = proto::Account { address: address.as_bytes().to_vec(), ..Default::default() };
+        let account = retry_unary!(self, wallet_client, get_account, req)?;
+        let kind = (!account.address.is_empty()).then_some(account.r#type);
+        // Validate the queried address and the canonical empty-account sentinel.
+        codec::account_from_proto(account, address)?;
+        Ok(kind)
     }
 
     async fn get_account_resource(&self, address: Address) -> TransportResult<AccountResource> {
@@ -362,7 +354,7 @@ impl TronTransport for GrpcTransport {
             .await
             .map_err(super::map_status)?
             .into_inner();
-        Ok(codec::check_return(Some(ret))?)
+        broadcast_result(ret)
     }
 
     async fn get_transaction_by_id(&self, tx_id: TxId) -> TransportResult<Option<Transaction>> {
@@ -634,13 +626,13 @@ impl TronTransport for GrpcTransport {
             r#type: resource.as_i32(),
         };
         let res = retry_unary!(self, wallet_client, get_can_delegated_max_size, req)?;
-        Ok(Trx::from_sun_unchecked(res.max_size))
+        super::amount(res.max_size)
     }
 
     async fn get_reward(&self, address: Address) -> TransportResult<Trx> {
         let req = proto::BytesMessage { value: address.as_bytes().to_vec() };
         let res = retry_unary!(self, wallet_client, get_reward_info, req)?;
-        Ok(Trx::from_sun_unchecked(res.num))
+        super::amount(res.num)
     }
 
     async fn get_chain_parameters(&self) -> TransportResult<HashMap<String, i64>> {
@@ -652,13 +644,23 @@ impl TronTransport for GrpcTransport {
     async fn get_contract(&self, address: Address) -> TransportResult<SmartContractInfo> {
         let req = proto::BytesMessage { value: address.as_bytes().to_vec() };
         let contract = retry_unary!(self, wallet_client, get_contract, req)?;
-        Ok(codec::smart_contract_from_proto(contract))
+        if contract == proto::SmartContract::default() {
+            return Ok(SmartContractInfo::default());
+        }
+        checked_contract(codec::smart_contract_from_proto(contract), address)
     }
 
     async fn get_contract_info(&self, address: Address) -> TransportResult<SmartContractInfo> {
+        Ok(self.find_contract_info(address).await?.unwrap_or_default())
+    }
+
+    async fn find_contract_info(
+        &self,
+        address: Address,
+    ) -> TransportResult<Option<SmartContractInfo>> {
         let req = proto::BytesMessage { value: address.as_bytes().to_vec() };
         let wrapper = retry_unary!(self, wallet_client, get_contract_info, req)?;
-        Ok(codec::smart_contract_info_from_wrapper(wrapper))
+        contract_lookup(wrapper, address)
     }
 
     async fn list_witnesses(&self) -> TransportResult<Vec<WitnessInfo>> {
@@ -905,7 +907,7 @@ impl TronTransport for GrpcTransport {
             timestamp: timestamp_ms,
         };
         let res = retry_unary!(self, wallet_client, get_can_withdraw_unfreeze_amount, req)?;
-        Ok(Trx::from_sun_unchecked(res.amount))
+        super::amount(res.amount)
     }
 
     async fn get_available_unfreeze_count(&self, address: Address) -> TransportResult<i64> {
@@ -913,7 +915,7 @@ impl TronTransport for GrpcTransport {
             owner_address: address.as_bytes().to_vec(),
         };
         let res = retry_unary!(self, wallet_client, get_available_unfreeze_count, req)?;
-        Ok(res.count)
+        super::nonnegative_count(res.count, "get_available_unfreeze_count")
     }
 
     async fn get_bandwidth_prices(&self) -> TransportResult<String> {
@@ -931,7 +933,7 @@ impl TronTransport for GrpcTransport {
     async fn get_memo_fee(&self) -> TransportResult<u64> {
         let req = EmptyMessage::default();
         let res = retry_unary!(self, wallet_client, get_memo_fee, req)?;
-        Ok(res.prices.parse::<u64>().unwrap_or(0))
+        super::memo_fee(&res.prices)
     }
 
     async fn get_next_maintenance_time(&self) -> TransportResult<i64> {
@@ -943,13 +945,13 @@ impl TronTransport for GrpcTransport {
     async fn get_burn_trx(&self) -> TransportResult<u64> {
         let req = EmptyMessage::default();
         let res = retry_unary!(self, wallet_client, get_burn_trx, req)?;
-        Ok(res.num as u64)
+        super::unsigned_response(res.num, "get_burn_trx")
     }
 
     async fn get_total_transactions(&self) -> TransportResult<u64> {
         let req = EmptyMessage::default();
         let res = retry_unary!(self, wallet_client, total_transaction, req)?;
-        Ok(res.num as u64)
+        super::unsigned_response(res.num, "get_total_transactions")
     }
 
     async fn get_node_info(&self) -> TransportResult<NodeInfo> {
@@ -979,6 +981,11 @@ impl TronTransport for GrpcTransport {
     }
 
     async fn get_blocks_by_latest_num(&self, count: i64) -> TransportResult<Vec<BlockInfo>> {
+        if !(1..100).contains(&count) {
+            return Err(TransportErrorKind::non_retryable_str(
+                "expected a latest-block count from 1 to 99",
+            ));
+        }
         let req = proto::NumberMessage { num: count };
         let list: light_block::BlockSummaryListProto = self
             .wallet_unary(
@@ -988,14 +995,18 @@ impl TronTransport for GrpcTransport {
                 "get_blocks_by_latest_num",
             )
             .await?;
-        list.blocks
-            .into_iter()
-            .map(|block| block.into_block_info(None))
-            .collect::<Result<_, _>>()
-            .map_err(Into::into)
+        block_list(list, count as usize, 0..)
     }
 
     async fn get_blocks_by_limit(&self, start: i64, end: i64) -> TransportResult<Vec<BlockInfo>> {
+        if start < 0 || end < start || end - start > 100 {
+            return Err(TransportErrorKind::non_retryable_str(
+                "expected a nonnegative block range of at most 100 heights",
+            ));
+        }
+        if start == end {
+            return Ok(Vec::new());
+        }
         let req = proto::BlockLimit { start_num: start, end_num: end };
         let list: light_block::BlockSummaryListProto = self
             .wallet_unary(
@@ -1005,17 +1016,13 @@ impl TronTransport for GrpcTransport {
                 "get_blocks_by_limit",
             )
             .await?;
-        list.blocks
-            .into_iter()
-            .map(|block| block.into_block_info(None))
-            .collect::<Result<_, _>>()
-            .map_err(Into::into)
+        block_list(list, (end - start) as usize, start..end)
     }
 
     async fn get_transaction_count_by_block_num(&self, block_num: i64) -> TransportResult<u64> {
-        let req = proto::NumberMessage { num: block_num };
+        let req = super::block_height(block_num)?;
         let res = retry_unary!(self, wallet_client, get_transaction_count_by_block_num, req)?;
-        Ok(res.num as u64)
+        super::unsigned_response(res.num, "get_transaction_count_by_block_num")
     }
 
     async fn get_transactions_from(
@@ -1064,47 +1071,41 @@ impl TronTransport for GrpcTransport {
         &self,
         block_num: i64,
     ) -> TransportResult<Vec<TransactionInfo>> {
-        let req = proto::NumberMessage { num: block_num };
+        let req = super::block_height(block_num)?;
         let list = retry_unary!(self, wallet_client, get_transaction_info_by_block_num, req)?;
-        list.transaction_info
-            .into_iter()
-            .filter_map(|info| codec::transaction_info_from_proto(info).transpose())
-            .collect::<Result<_, _>>()
-            .map_err(Into::into)
+        super::block_receipts(
+            list.transaction_info,
+            block_num,
+            crate::types::ReceiptConfirmation::Included,
+        )
     }
 
     async fn get_pending_size(&self) -> TransportResult<u64> {
         let req = EmptyMessage::default();
         let res = retry_unary!(self, wallet_client, get_pending_size, req)?;
-        Ok(res.num as u64)
+        super::unsigned_response(res.num, "get_pending_size")
     }
 
     async fn get_transaction_from_pending(&self, tx_id: TxId) -> TransportResult<Transaction> {
-        let req = proto::BytesMessage { value: tx_id.as_slice().to_vec() };
-        let tx = retry_unary!(self, wallet_client, get_transaction_from_pending, req)?;
-        codec::transaction_lookup(tx, tx_id.as_slice())?
+        self.find_pending_transaction(tx_id)
+            .await?
             .ok_or_else(|| TransportErrorKind::malformed("missing pending transaction"))
     }
 
-    async fn get_pending_transactions(&self) -> TransportResult<Vec<Transaction>> {
-        // GetTransactionListFromPending returns TransactionIdList (list of tx id hex strings).
-        let req = EmptyMessage::default();
-        let id_list = retry_unary!(self, wallet_client, get_transaction_list_from_pending, req)?;
+    async fn find_pending_transaction(&self, tx_id: TxId) -> TransportResult<Option<Transaction>> {
+        let req = proto::BytesMessage { value: tx_id.as_slice().to_vec() };
+        let tx = retry_unary!(self, wallet_client, get_transaction_from_pending, req)?;
+        Ok(codec::transaction_lookup(tx, tx_id.as_slice())?)
+    }
 
-        // Fan out all per-ID fetches concurrently (mirrors alloy's try_join_all pattern)
-        // rather than issuing N sequential RPC calls.
-        let futs = id_list.tx_id.into_iter().map(|tx_id_hex| {
-            let transport = self.clone();
-            async move {
-                let id_bytes = decode_hex(&tx_id_hex)
-                    .map_err(|e| TransportErrorKind::Malformed(format!("bad tx id hex: {e}")))?;
-                let id: [u8; 32] = id_bytes.try_into().map_err(|_| {
-                    TransportErrorKind::malformed("pending transaction id must be 32 bytes")
-                })?;
-                transport.get_transaction_from_pending(TxId::from(id)).await
-            }
-        });
-        try_join_all(futs).await
+    async fn get_pending_transaction_ids(&self) -> TransportResult<Vec<TxId>> {
+        let req = EmptyMessage::default();
+        let ids = retry_unary!(self, wallet_client, get_transaction_list_from_pending, req)?;
+        ids.tx_id.into_iter().map(|id| id.parse().map_err(TransportErrorKind::malformed)).collect()
+    }
+
+    async fn get_pending_transactions(&self) -> TransportResult<Vec<Transaction>> {
+        pending_snapshot(self).await
     }
 
     async fn get_transaction_sign_weight(
@@ -1171,13 +1172,13 @@ impl TronTransport for GrpcTransport {
     async fn get_brokerage(&self, address: Address) -> TransportResult<u64> {
         let req = proto::BytesMessage { value: address.as_bytes().to_vec() };
         let res = retry_unary!(self, wallet_client, get_brokerage_info, req)?;
-        Ok(res.num as u64)
+        brokerage(res.num)
     }
 
     async fn get_reward_info(&self, address: Address) -> TransportResult<u64> {
         let req = proto::BytesMessage { value: address.as_bytes().to_vec() };
         let res = retry_unary!(self, wallet_client, get_reward_info, req)?;
-        Ok(res.num as u64)
+        super::unsigned_response(res.num, "get_reward_info")
     }
 
     async fn exchange_create(
@@ -1341,9 +1342,176 @@ impl TronTransport for GrpcTransport {
     }
 }
 
+fn brokerage(percent: i64) -> TransportResult<u64> {
+    if !(0..=100).contains(&percent) {
+        return Err(TransportErrorKind::malformed("brokerage must be between 0 and 100"));
+    }
+    Ok(percent as u64)
+}
+
+fn broadcast_result(ret: proto::Return) -> TransportResult<()> {
+    // java-tron can cache an ID before validation. A duplicate neither confirms
+    // inclusion nor proves rejection. Keep the ID available for reconciliation.
+    if ret.code == proto::r#return::ResponseCode::DupTransactionError as i32 {
+        return Err(TransportErrorKind::rpc(RpcStatusCode::AlreadyExists, "DUP_TRANSACTION_ERROR"));
+    }
+    Ok(codec::check_return(Some(ret))?)
+}
+
+fn block_list(
+    list: light_block::BlockSummaryListProto,
+    limit: usize,
+    heights: impl std::ops::RangeBounds<i64>,
+) -> TransportResult<Vec<BlockInfo>> {
+    if list.blocks.len() > limit {
+        return Err(TransportErrorKind::malformed("node returned more blocks than requested"));
+    }
+    let mut seen = std::collections::HashSet::with_capacity(list.blocks.len());
+    let mut blocks = Vec::with_capacity(list.blocks.len());
+    for block in list.blocks {
+        let block = block.into_block_info(None)?;
+        if !heights.contains(&block.number) {
+            return Err(TransportErrorKind::malformed("block height outside requested range"));
+        }
+        if !seen.insert(block.hash)
+            || blocks.last().is_some_and(|previous: &BlockInfo| previous.number >= block.number)
+        {
+            return Err(TransportErrorKind::malformed("blocks are duplicated or out of order"));
+        }
+        blocks.push(block);
+    }
+    Ok(blocks)
+}
+
+async fn pending_snapshot(node: &impl TronTransport) -> TransportResult<Vec<Transaction>> {
+    // Preserve pool order, skip entries mined between calls and bound in-flight lookups.
+    stream::iter(node.get_pending_transaction_ids().await?)
+        .map(|id| node.find_pending_transaction(id))
+        .buffered(8)
+        .try_filter_map(|tx| async move { Ok(tx) })
+        .try_collect()
+        .await
+}
+
+fn contract_lookup(
+    wrapper: proto::SmartContractDataWrapper,
+    address: Address,
+) -> TransportResult<Option<SmartContractInfo>> {
+    if wrapper == proto::SmartContractDataWrapper::default() {
+        return Ok(None);
+    }
+    checked_contract(codec::smart_contract_info_from_wrapper(wrapper), address).map(Some)
+}
+
+fn checked_contract(
+    info: SmartContractInfo,
+    address: Address,
+) -> TransportResult<SmartContractInfo> {
+    if info.address != Some(address) {
+        return Err(TransportErrorKind::malformed("missing or mismatched contract address"));
+    }
+    Ok(info)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_broadcast_preserves_id_without_retrying_or_matching_message_text() {
+        use proto::r#return::ResponseCode;
+        let tx_id = TxId::repeat_byte(7);
+        for message in ["Transaction already exists.", "Dup transaction.", ""] {
+            let error = broadcast_result(proto::Return {
+                result: false,
+                code: ResponseCode::DupTransactionError as i32,
+                message: message.as_bytes().to_vec(),
+            })
+            .unwrap_err();
+            assert_eq!(error.status_code(), Some(RpcStatusCode::AlreadyExists));
+            assert!(!error.is_retryable());
+            assert_eq!(crate::ProviderError::broadcast(tx_id, error).tx_id(), Some(tx_id));
+        }
+        let refused = broadcast_result(proto::Return {
+            result: false,
+            code: ResponseCode::Sigerror as i32,
+            message: b"Dup transaction.".to_vec(),
+        })
+        .unwrap_err();
+        assert!(matches!(
+            crate::ProviderError::broadcast(tx_id, refused),
+            crate::ProviderError::NodeError(_)
+        ));
+        assert!(broadcast_result(proto::Return { result: true, ..Default::default() }).is_ok());
+    }
+
+    #[test]
+    fn brokerage_is_a_percentage() {
+        for invalid in [-1, 101] {
+            assert!(brokerage(invalid).unwrap_err().is_malformed());
+        }
+        assert_eq!(brokerage(0).unwrap(), 0);
+        assert_eq!(brokerage(100).unwrap(), 100);
+    }
+
+    fn blocks(entries: &[(i64, u8)]) -> light_block::BlockSummaryListProto {
+        let blocks = entries
+            .iter()
+            .map(|&(number, id)| {
+                let block = proto::BlockExtention {
+                    block_header: Some(proto::BlockHeader {
+                        raw_data: Some(proto::block_header::Raw { number, ..Default::default() }),
+                        ..Default::default()
+                    }),
+                    blockid: vec![id; 32],
+                    ..Default::default()
+                };
+                light_block::BlockSummaryProto::decode(block.encode_to_vec().as_slice()).unwrap()
+            })
+            .collect();
+        light_block::BlockSummaryListProto { blocks }
+    }
+
+    #[test]
+    fn block_batches_allow_short_results_but_reject_inconsistent_heights_or_hashes() {
+        assert_eq!(block_list(blocks(&[(7, 1)]), 2, 7..9).unwrap().len(), 1);
+        assert_eq!(block_list(blocks(&[(7, 1), (8, 2)]), 2, 7..9).unwrap().len(), 2);
+        for invalid in
+            [&[(6, 1)][..], &[(9, 2)], &[(7, 1), (8, 1)], &[(7, 1), (7, 2)], &[(8, 2), (7, 1)]]
+        {
+            assert!(block_list(blocks(invalid), 2, 7..9).unwrap_err().is_malformed());
+        }
+        assert!(block_list(blocks(&[(7, 1), (8, 2)]), 1, 0..).unwrap_err().is_malformed());
+    }
+
+    #[tokio::test]
+    async fn pending_snapshot_skips_evicted_entries_but_propagates_errors() {
+        let mock = crate::transport::mock::MockTransport::new();
+        mock.push_ok("get_pending_transaction_ids", vec![TxId::ZERO]);
+        mock.push_ok("find_pending_transaction", None::<Transaction>);
+        assert!(pending_snapshot(&mock).await.unwrap().is_empty());
+        mock.push_ok("get_pending_transaction_ids", vec![TxId::ZERO]);
+        mock.push_err::<Option<Transaction>>(
+            "find_pending_transaction",
+            TransportErrorKind::malformed("wrong id"),
+        );
+        assert!(matches!(pending_snapshot(&mock).await, Err(TransportErrorKind::Malformed(_))));
+    }
+
+    #[test]
+    fn optional_contract_checks_identity_and_absence() {
+        let address = Address::from_evm_bytes([1; 20]);
+        assert!(contract_lookup(Default::default(), address).unwrap().is_none());
+        let wrapper = proto::SmartContractDataWrapper {
+            smart_contract: Some(proto::SmartContract {
+                contract_address: address.as_bytes().to_vec(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(contract_lookup(wrapper.clone(), Address::from_evm_bytes([2; 20])).is_err());
+        assert_eq!(contract_lookup(wrapper, address).unwrap().unwrap().address, Some(address));
+    }
 
     fn transfer(amount: i64) -> proto::TransferContract {
         proto::TransferContract {

@@ -14,7 +14,7 @@ use tonic::{
     GrpcMethod, Request,
     client::Grpc,
     codegen::http::uri::PathAndQuery,
-    metadata::MetadataValue,
+    metadata::{Ascii, MetadataValue},
     service::Interceptor,
     transport::{Channel, Endpoint},
 };
@@ -32,25 +32,26 @@ use crate::{
     },
 };
 
-/// Tonic interceptor that injects the TronGrid API key as a request header.
+const INVALID_KEY: &str = "invalid TronGrid API key";
+
+pub(super) fn parse_api_key(key: &str) -> Result<MetadataValue<Ascii>, &'static str> {
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(INVALID_KEY);
+    }
+    let mut value = MetadataValue::try_from(key).map_err(|_| INVALID_KEY)?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+/// Preserve errors from the infallible post-connect `with_api_key` setter.
 #[derive(Clone)]
-pub(super) struct ApiKeyInterceptor(Option<String>);
+pub(super) struct ApiKeyInterceptor(Option<Result<MetadataValue<Ascii>, &'static str>>);
 
 impl Interceptor for ApiKeyInterceptor {
     fn call(&mut self, mut req: tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status> {
-        if let Some(ref key) = self.0 {
-            match MetadataValue::try_from(key.as_str()) {
-                Ok(val) => {
-                    req.metadata_mut().insert("tron-pro-api-key", val);
-                }
-                Err(_) => {
-                    // Invalid ASCII — log and continue rather than hard-failing
-                    // a potentially valid RPC call.
-                    warn!(
-                        "TronGrid API key contains non-ASCII characters; skipping header injection"
-                    );
-                }
-            }
+        if let Some(key) = self.0.clone() {
+            req.metadata_mut()
+                .insert("tron-pro-api-key", key.map_err(tonic::Status::invalid_argument)?);
         }
         Ok(req)
     }
@@ -192,14 +193,14 @@ impl Default for GrpcTransportConfig {
 #[derive(Clone)]
 pub(super) struct GrpcCore {
     channel: Channel,
-    api_key: Option<String>,
+    api_key: ApiKeyInterceptor,
     retry: RetryConfig,
     middleware: Vec<Arc<dyn GrpcMiddleware>>,
 }
 
 impl GrpcCore {
     pub(super) fn set_api_key(&mut self, key: String) {
-        self.api_key = Some(key);
+        self.api_key = ApiKeyInterceptor(Some(parse_api_key(&key)));
     }
 
     /// Connect with an explicit [`GrpcTransportConfig`].
@@ -217,6 +218,13 @@ impl GrpcCore {
         uri: impl AsRef<str>,
         cfg: GrpcTransportConfig,
     ) -> Result<Self, TransportErrorKind> {
+        let key = cfg
+            .api_key
+            .as_deref()
+            .map(parse_api_key)
+            .transpose()
+            .map_err(|msg| TransportErrorKind::Connect(msg.into()))?;
+        let api_key = ApiKeyInterceptor(key.map(Ok));
         let mut uris = Vec::with_capacity(1 + cfg.endpoints.len());
         uris.push(uri.as_ref().to_owned());
         uris.extend(cfg.endpoints.iter().cloned());
@@ -231,7 +239,7 @@ impl GrpcCore {
             Channel::balance_list(endpoints.into_iter())
         };
 
-        Ok(Self { channel, api_key: cfg.api_key, retry: cfg.retry, middleware: cfg.middleware })
+        Ok(Self { channel, api_key, retry: cfg.retry, middleware: cfg.middleware })
     }
 
     /// Build a tonic [`Endpoint`] from a URI, applying the connection timeouts
@@ -358,31 +366,19 @@ impl GrpcCore {
     }
 
     pub(super) fn wallet_client(&self) -> WalletClientI {
-        WalletClient::with_interceptor(
-            self.channel.clone(),
-            ApiKeyInterceptor(self.api_key.clone()),
-        )
+        WalletClient::with_interceptor(self.channel.clone(), self.api_key.clone())
     }
 
     pub(super) fn wallet_extension_client(&self) -> WalletExtensionClientI {
-        WalletExtensionClient::with_interceptor(
-            self.channel.clone(),
-            ApiKeyInterceptor(self.api_key.clone()),
-        )
+        WalletExtensionClient::with_interceptor(self.channel.clone(), self.api_key.clone())
     }
 
     pub(super) fn database_client(&self) -> DatabaseClientI {
-        DatabaseClient::with_interceptor(
-            self.channel.clone(),
-            ApiKeyInterceptor(self.api_key.clone()),
-        )
+        DatabaseClient::with_interceptor(self.channel.clone(), self.api_key.clone())
     }
 
     pub(super) fn wallet_solidity_client(&self) -> WalletSolidityClientI {
-        WalletSolidityClient::with_interceptor(
-            self.channel.clone(),
-            ApiKeyInterceptor(self.api_key.clone()),
-        )
+        WalletSolidityClient::with_interceptor(self.channel.clone(), self.api_key.clone())
     }
 
     /// Calls a unary RPC using a custom wire-compatible response type.
@@ -403,10 +399,8 @@ impl GrpcCore {
         Res: prost::Message + Default + Send + Sync + 'static,
     {
         self.call_with_retry(label, || {
-            let intercepted = tonic::codegen::InterceptedService::new(
-                self.channel.clone(),
-                ApiKeyInterceptor(self.api_key.clone()),
-            );
+            let intercepted =
+                tonic::codegen::InterceptedService::new(self.channel.clone(), self.api_key.clone());
             let req = req.clone();
             async move {
                 let mut client = Grpc::new(intercepted);
@@ -427,5 +421,25 @@ impl GrpcCore {
             }
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interceptor_marks_credentials_sensitive_and_rejects_bad_keys() {
+        let mut key = ApiKeyInterceptor(Some(parse_api_key("test-key")));
+        let request = key.call(Request::new(())).unwrap();
+        let value = request.metadata().get("tron-pro-api-key").unwrap();
+        assert!(value.is_sensitive());
+        assert_eq!(value, "test-key");
+        for invalid in ["", "a b", "secret\n", "非ASCII"] {
+            let mut bad = ApiKeyInterceptor(Some(parse_api_key(invalid)));
+            let err = bad.call(Request::new(())).unwrap_err();
+            assert_eq!(err.code(), tonic::Code::InvalidArgument);
+            assert_eq!(err.message(), INVALID_KEY);
+        }
     }
 }

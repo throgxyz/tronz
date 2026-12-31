@@ -23,7 +23,6 @@ use std::{fs, path::PathBuf};
 use prost::Message as _;
 use tonic::{
     Request,
-    metadata::MetadataValue,
     transport::{Channel, Endpoint},
 };
 use tronz_primitives::Address;
@@ -70,9 +69,8 @@ async fn connect(url: &str) -> WalletClient<Channel> {
 /// Wrap a message in a request, injecting the optional API-key header.
 fn req<T>(msg: T, api_key: &Option<String>) -> Request<T> {
     let mut request = Request::new(msg);
-    if let Some(key) = api_key
-        && let Ok(value) = key.parse::<MetadataValue<_>>()
-    {
+    if let Some(key) = api_key {
+        let value = super::core::parse_api_key(key).unwrap();
         request.metadata_mut().insert("tron-pro-api-key", value);
     }
     request

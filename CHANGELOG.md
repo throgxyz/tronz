@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add explicit Stake 2.0 delegation queries, strict single-signer selection and Stake 2.0 preflight.
+- Expose pending IDs, optional transaction-pool and contract lookups, and range and transaction-ID queries.
+
+### Fixed
+
+- Retain the transaction ID for duplicate broadcasts and the last transient error on confirmation timeouts.
+- Check block heights, batch order, receipt identity, contract addresses, amounts and counts.
+- Parse memo price histories and account for multisignature fees, free Bandwidth depletion and zero Energy prices.
+- Reject invalid API keys. Passing `None` to `maybe_api_key` preserves the configured key.
+
+## [0.7.0](https://github.com/throgxyz/tronz/compare/v0.6.0...v0.7.0)
+
 ### Changed
 
 - Use the published Core 0.7 crates for the gRPC provider, SDK, AWS signer and test server. Applications using signing key types directly should align with k256 0.14.

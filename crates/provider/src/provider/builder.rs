@@ -123,8 +123,15 @@ impl<F: TxFiller, L> ProviderBuilder<F, L> {
     /// # Ok(()) }
     /// ```
     pub fn maybe_api_key(mut self, key: Option<impl Into<String>>) -> Self {
-        self.api_key = key.map(|k| k.into());
+        if let Some(key) = key {
+            self.api_key = Some(key.into());
+        }
         self
+    }
+
+    /// Set the TronGrid API key. Use HTTPS when sending credentials.
+    pub fn with_api_key(self, key: impl Into<String>) -> Self {
+        self.maybe_api_key(Some(key))
     }
 
     /// Override the connect (handshake) timeout. Default: 10 s.
@@ -362,6 +369,17 @@ impl<F: TxFiller, L> ProviderBuilder<F, L> {
         S: TronSigner + Send + Sync + 'static,
     {
         self.wallet(TronWallet::new(signer))
+    }
+
+    /// Attach a single signer and require its address to match the owner.
+    pub fn with_strict_signer<S>(
+        self,
+        signer: S,
+    ) -> ProviderBuilder<JoinFill<F, WalletFiller<TronWallet>>, L>
+    where
+        S: TronSigner + Send + Sync + 'static,
+    {
+        self.strict_wallet(TronWallet::new(signer))
     }
 }
 
@@ -636,6 +654,19 @@ mod tests {
     const KEY_A: &str = "0000000000000000000000000000000000000000000000000000000000000001";
     const KEY_B: &str = "0000000000000000000000000000000000000000000000000000000000000002";
 
+    #[test]
+    fn optional_key_and_timeouts_survive_attaching_a_strict_signer() {
+        let builder = ProviderBuilder::new()
+            .with_api_key("test-key")
+            .maybe_api_key(None::<String>)
+            .with_connect_timeout(Duration::from_secs(3))
+            .with_request_timeout(Duration::from_secs(8))
+            .with_strict_signer(LocalSigner::from_hex(KEY_A).unwrap());
+        assert_eq!(builder.api_key.as_deref(), Some("test-key"));
+        assert_eq!(builder.connect_timeout, Some(Duration::from_secs(3)));
+        assert_eq!(builder.request_timeout, Some(Duration::from_secs(8)));
+    }
+
     #[tokio::test]
     async fn recommended_fillers_do_not_fetch_tapos() {
         let transport = MockTransport::new();
@@ -776,6 +807,20 @@ mod tests {
         provider.send_transaction(transfer_from(multisig_owner)).await.unwrap();
 
         assert_eq!(*keys.lock().unwrap(), vec![default]);
+    }
+
+    #[tokio::test]
+    async fn strict_signer_rejects_an_unheld_owner_without_broadcasting() {
+        let transport = MockTransport::new();
+        transport.push_ok("transfer_trx", node_built_transfer());
+        let provider = ProviderBuilder::new()
+            .with_strict_signer(LocalSigner::from_hex(KEY_A).unwrap())
+            .connect_transport(transport);
+        let owner = LocalSigner::from_hex(KEY_B).unwrap().address();
+        let Err(err) = provider.send_transaction(transfer_from(owner)).await else {
+            panic!("the strict signer should reject another owner");
+        };
+        assert!(err.to_string().contains("missing signing credential"));
     }
 
     #[tokio::test]

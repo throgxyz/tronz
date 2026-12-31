@@ -110,10 +110,17 @@ impl SolidityGrpcTransportBuilder {
         self
     }
 
-    /// Optionally set the TronGrid API key.
+    /// Set the TronGrid API key if present. None preserves the current key.
     pub fn maybe_api_key(mut self, key: Option<impl Into<String>>) -> Self {
-        self.config.api_key = key.map(Into::into);
+        if let Some(key) = key {
+            self.config.api_key = Some(key.into());
+        }
         self
+    }
+
+    /// Set the TronGrid API key. Use HTTPS when sending credentials.
+    pub fn with_api_key(self, key: impl Into<String>) -> Self {
+        self.maybe_api_key(Some(key))
     }
 
     /// Connect using the accumulated configuration.
@@ -147,14 +154,14 @@ impl SolidityTransport for SolidityGrpcTransport {
         let block: light_block::BlockSummaryProto = self
             .core
             .unary(
-                proto::NumberMessage { num },
+                super::block_height(num)?,
                 "/protocol.WalletSolidity/GetBlockByNum2",
                 "protocol.WalletSolidity",
                 "GetBlockByNum2",
                 "get_block_by_number",
             )
             .await?;
-        Ok(block.into_block_lookup(None)?)
+        super::block_at_height(block, num)
     }
 
     async fn get_account(&self, address: Address) -> TransportResult<AccountInfo> {
@@ -180,22 +187,19 @@ impl SolidityTransport for SolidityGrpcTransport {
         &self,
         block_num: i64,
     ) -> TransportResult<Vec<TransactionInfo>> {
-        let req = proto::NumberMessage { num: block_num };
+        let req = super::block_height(block_num)?;
         let list = solidity_unary!(self, get_transaction_info_by_block_num, req)?;
-        list.transaction_info
-            .into_iter()
-            .filter_map(|info| codec::transaction_info_from_proto(info).transpose())
-            .map(|receipt| {
-                receipt.map(|info| info.with_confirmation(ReceiptConfirmation::Solidified))
-            })
-            .collect::<Result<_, _>>()
-            .map_err(Into::into)
+        super::block_receipts(
+            list.transaction_info,
+            block_num,
+            crate::types::ReceiptConfirmation::Solidified,
+        )
     }
 
     async fn get_transaction_count_by_block_num(&self, block_num: i64) -> TransportResult<u64> {
-        let req = proto::NumberMessage { num: block_num };
+        let req = super::block_height(block_num)?;
         let res = solidity_unary!(self, get_transaction_count_by_block_num, req)?;
-        Ok(res.num as u64)
+        super::unsigned_response(res.num, "get_transaction_count_by_block_num")
     }
 
     async fn trigger_constant_contract(
@@ -291,7 +295,7 @@ impl SolidityTransport for SolidityGrpcTransport {
             r#type: resource.as_i32(),
         };
         let res = solidity_unary!(self, get_can_delegated_max_size, req)?;
-        Ok(Trx::from_sun_unchecked(res.max_size))
+        super::amount(res.max_size)
     }
 
     async fn get_available_unfreeze_count(&self, address: Address) -> TransportResult<i64> {
@@ -299,7 +303,7 @@ impl SolidityTransport for SolidityGrpcTransport {
             owner_address: address.as_bytes().to_vec(),
         };
         let res = solidity_unary!(self, get_available_unfreeze_count, req)?;
-        Ok(res.count)
+        super::nonnegative_count(res.count, "get_available_unfreeze_count")
     }
 
     async fn get_can_withdraw_unfreeze_amount(
@@ -312,6 +316,6 @@ impl SolidityTransport for SolidityGrpcTransport {
             timestamp: timestamp_ms,
         };
         let res = solidity_unary!(self, get_can_withdraw_unfreeze_amount, req)?;
-        Ok(Trx::from_sun_unchecked(res.amount))
+        super::amount(res.amount)
     }
 }

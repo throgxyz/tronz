@@ -19,13 +19,13 @@ use crate::{
 /// # Example
 ///
 /// ```no_run
-/// use tron_provider::ext::WitnessApi;
+/// use tron_provider::{TronProvider, ext::WitnessApi};
 /// # async fn run(provider: impl tron_provider::TronProvider, sr: tronz_primitives::Address) -> tron_provider::Result<()> {
 /// // List all SRs sorted by vote count
-/// let witnesses = provider.list_witnesses().await?;
+/// let witnesses = TronProvider::list_witnesses(&provider).await?;
 ///
 /// // Query an SR's brokerage ratio
-/// let brokerage = provider.get_brokerage(sr).await?;
+/// let brokerage = TronProvider::get_brokerage(&provider, sr).await?;
 ///
 /// // Apply to become an SR (costs 9,999 TRX deposit)
 /// let pending = provider
@@ -71,11 +71,11 @@ impl<P: TronProvider> WitnessApi for P {
     }
 
     async fn get_brokerage(&self, address: Address) -> Result<u64> {
-        self.transport().get_brokerage(address).await.map_err(Error::transport)
+        TronProvider::get_brokerage(self, address).await
     }
 
     async fn get_reward_info(&self, address: Address) -> Result<u64> {
-        self.transport().get_reward_info(address).await.map_err(Error::transport)
+        TronProvider::get_reward_info(self, address).await
     }
 
     fn become_witness(&self) -> BecomeWitnessBuilder<'_, Self> {

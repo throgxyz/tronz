@@ -3,8 +3,8 @@
 use prost::Message as _;
 use tonic::Status;
 use tron_provider::{
-    SolidityTransport, TransportErrorKind,
-    transport::grpc::{RetryConfig, SolidityGrpcTransport},
+    SolidityTransport, TransportErrorKind, TronTransport,
+    transport::grpc::{GrpcTransport, RetryConfig, SolidityGrpcTransport},
     types::{RawTransaction, ReceiptConfirmation, TriggerSmartContract},
 };
 use tron_provider_test_support::{Handle, pb, spawn};
@@ -71,6 +71,34 @@ async fn decodes_blocks() {
     let by_num = transport.get_block_by_number(7).await.unwrap().expect("block 7 exists");
     assert_eq!(by_num.number, 7);
     assert_eq!(handle.seen_methods(), vec!["GetNowBlock2", "GetBlockByNum2"]);
+}
+
+#[tokio::test]
+async fn invalid_or_empty_block_batches_do_not_need_a_fullnode() {
+    // This local server exposes only Solidity RPCs. Any FullNode request
+    // would return Unimplemented rather than the expected local result.
+    let (addr, _handle) = spawn().await;
+    let transport = GrpcTransport::connect(format!("http://{addr}")).await.unwrap();
+    assert!(transport.get_blocks_by_limit(7, 7).await.unwrap().is_empty());
+    for (start, end) in [(-1, 7), (8, 7), (0, 101), (i64::MIN, i64::MAX)] {
+        assert!(transport.get_blocks_by_limit(start, end).await.unwrap_err().is_non_retryable());
+    }
+    for count in [-1, 0, 100] {
+        assert!(transport.get_blocks_by_latest_num(count).await.unwrap_err().is_non_retryable());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_negative_heights_locally_and_wrong_heights_on_the_wire() {
+    let (addr, handle) = spawn().await;
+    handle.push_block_by_num(Ok(block(8, 99)));
+    let transport = connect(addr).await;
+    assert!(transport.get_block_by_number(-1).await.unwrap_err().is_non_retryable());
+    assert!(transport.get_transaction_count_by_block_num(-1).await.unwrap_err().is_non_retryable());
+    assert!(transport.get_transaction_info_by_block_num(-1).await.unwrap_err().is_non_retryable());
+    assert!(handle.seen_methods().is_empty());
+    assert!(transport.get_block_by_number(7).await.unwrap_err().is_malformed());
+    assert_eq!(handle.seen_methods(), vec!["GetBlockByNum2"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -176,8 +204,8 @@ async fn decodes_receipt_list_for_block() {
     let (addr, handle) = spawn().await;
     handle.push_transaction_info_by_block(Ok(pb::TransactionInfoList {
         transaction_info: vec![
-            pb::TransactionInfo { id: vec![1u8; 32], ..Default::default() },
-            pb::TransactionInfo { id: vec![2u8; 32], ..Default::default() },
+            pb::TransactionInfo { id: vec![1u8; 32], block_number: 100, ..Default::default() },
+            pb::TransactionInfo { id: vec![2u8; 32], block_number: 100, ..Default::default() },
         ],
     }));
 
@@ -185,6 +213,29 @@ async fn decodes_receipt_list_for_block() {
     let list = transport.get_transaction_info_by_block_num(100).await.unwrap();
     assert_eq!(list.len(), 2);
     assert!(list.iter().all(|info| info.confirmation() == ReceiptConfirmation::Solidified));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_bad_block_receipts_instead_of_returning_a_partial_list() {
+    let (addr, handle) = spawn().await;
+    let transport = connect(addr).await;
+    let first = pb::TransactionInfo { id: vec![1; 32], block_number: 100, ..Default::default() };
+    let wrong = pb::TransactionInfo { id: vec![2; 32], block_number: 101, ..Default::default() };
+    for bad in [first.clone(), wrong, pb::TransactionInfo::default()] {
+        handle.push_transaction_info_by_block(Ok(pb::TransactionInfoList {
+            transaction_info: vec![first.clone(), bad],
+        }));
+        assert!(transport.get_transaction_info_by_block_num(100).await.unwrap_err().is_malformed());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_post_connect_key_does_not_send_an_anonymous_request() {
+    let (addr, handle) = spawn().await;
+    let transport = connect(addr).await.with_api_key("secret\n");
+    let error = transport.get_now_block().await.unwrap_err();
+    assert!(error.to_string().contains("invalid TronGrid API key"));
+    assert!(handle.seen_methods().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -217,7 +268,8 @@ async fn injects_api_key_header() {
     handle.push_now_block(Ok(block(1, 1)));
 
     let transport = SolidityGrpcTransport::builder()
-        .maybe_api_key(Some("key-123"))
+        .with_api_key("key-123")
+        .maybe_api_key(None::<String>)
         .connect(format!("http://{addr}"))
         .await
         .unwrap();

@@ -106,6 +106,30 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
+When using both SDKs, import each endpoint from its own crate. For example,
+`tronz::TRONGRID_NILE` connects to gRPC over plaintext HTTP, while
+`tronvia::TRONGRID_NILE` selects the HTTPS API. Only send API keys over TLS.
+
+Use `get_delegated_resource_v1` or `get_delegated_resource_v2` and the matching
+`get_delegated_resource_index_v1` or `get_delegated_resource_index_v2` for portable
+queries. The unsuffixed methods select Stake 2.0 in tronz and Stake 1.0 in tronvia.
+
+Use `tronz::rpc::types` for transaction models. For optional reads, use
+`find_pending_transaction` or `find_contract_info`. Both return `Ok(None)` for
+an empty response. If the node reports a duplicate broadcast, look up the
+transaction using `error.tx_id()` before considering another send. A duplicate
+alone does not establish whether the transaction was confirmed.
+
+Save `pending.tx_id()` before waiting for a receipt. A timeout can include the
+last transient polling error. Add `require_success()` to reject failed execution.
+
+Use `with_strict_signer` to require the owner's signer, matching tronvia's
+single-signer checks. The existing `with_signer` permits permission-based signing.
+The default gRPC Energy filler adds 20% up to 1,000 TRX and uses 20 TRX for
+deployment. Set an explicit fee limit for consistent behavior across SDKs.
+The gRPC retry budget counts the first attempt. HTTP read retries count
+additional GET attempts.
+
 ### Send TRX
 
 Set `TRON_PRIVATE_KEY` to a funded Nile testnet key and `TRON_RECIPIENT` to the
@@ -131,6 +155,7 @@ async fn main() -> anyhow::Result<()> {
         .send()
         .await?;
 
+    println!("Tracking {}", pending.tx_id());
     let receipt = pending.require_success().get_receipt().await?;
     println!("included in block #{}", receipt.block_number);
     Ok(())

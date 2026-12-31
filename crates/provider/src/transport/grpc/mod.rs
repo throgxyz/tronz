@@ -13,9 +13,84 @@ pub use core::{GrpcTransportConfig, RetryConfig};
 pub use fullnode::{GrpcTransport, GrpcTransportBuilder};
 pub use middleware::{GrpcCall, GrpcMiddleware, GrpcOutcome};
 pub use solidity::{SolidityGrpcTransport, SolidityGrpcTransportBuilder};
+use tronz_primitives::Trx;
 use tronz_rpc_types::{codec, light_block};
 
-use crate::error::{RpcStatusCode, TransportErrorKind};
+use crate::{
+    error::{RpcStatusCode, TransportErrorKind, TransportResult},
+    proto,
+    types::BlockInfo,
+};
+
+fn amount(sun: i64) -> TransportResult<Trx> {
+    Trx::from_sun(sun).map_err(TransportErrorKind::malformed)
+}
+
+fn block_height(num: i64) -> TransportResult<proto::NumberMessage> {
+    if num < 0 {
+        return Err(TransportErrorKind::non_retryable_str("negative block height"));
+    }
+    Ok(proto::NumberMessage { num })
+}
+
+fn block_at_height(
+    block: light_block::BlockSummaryProto,
+    height: i64,
+) -> TransportResult<Option<BlockInfo>> {
+    let info = block.into_block_lookup(None)?;
+    if info.as_ref().is_some_and(|block| block.number != height) {
+        return Err(TransportErrorKind::malformed("node returned a different block height"));
+    }
+    Ok(info)
+}
+
+fn nonnegative_count(value: i64, method: &str) -> TransportResult<i64> {
+    if value < 0 {
+        return Err(TransportErrorKind::malformed(format!("{method} returned a negative value")));
+    }
+    Ok(value)
+}
+
+fn unsigned_response(value: i64, method: &str) -> TransportResult<u64> {
+    Ok(nonnegative_count(value, method)? as u64)
+}
+
+fn block_receipts(
+    entries: Vec<crate::proto::TransactionInfo>,
+    block_num: i64,
+    confirmation: crate::types::ReceiptConfirmation,
+) -> TransportResult<Vec<crate::types::TransactionInfo>> {
+    let mut seen = std::collections::HashSet::with_capacity(entries.len());
+    entries
+        .into_iter()
+        .map(|entry| {
+            let info = codec::transaction_info_from_proto(entry)?
+                .ok_or_else(|| TransportErrorKind::malformed("empty receipt in block"))?;
+            if info.block_number != block_num || info.block_number <= 0 {
+                return Err(TransportErrorKind::malformed("receipt block number mismatch"));
+            }
+            if !seen.insert(info.tx_id) {
+                return Err(TransportErrorKind::malformed(
+                    "duplicate transaction receipt in block",
+                ));
+            }
+            Ok(info.with_confirmation(confirmation))
+        })
+        .collect()
+}
+
+fn memo_fee(prices: &str) -> TransportResult<u64> {
+    // Some nodes return a scalar instead of java-tron's timestamped history.
+    if !prices.is_empty()
+        && prices.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(fee) = prices.parse()
+    {
+        return Ok(fee);
+    }
+    crate::provider::latest_price(prices)
+        .and_then(|value| u64::try_from(value).ok())
+        .ok_or_else(|| TransportErrorKind::malformed("invalid memo fee history"))
+}
 
 /// Marks an HTTP status embedded in tonic's decode error.
 const HTTP_STATUS_MARKER: &str = "while receiving response with status: ";
@@ -84,6 +159,86 @@ pub const TRONGRID_NILE_SOLIDITY: &str = "http://grpc.nile.trongrid.io:50061";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_amounts_reject_negative_values_but_accept_zero() {
+        assert!(amount(-1).unwrap_err().is_malformed());
+        assert_eq!(amount(0).unwrap(), Trx::ZERO);
+        assert_eq!(amount(i64::MAX).unwrap().as_sun(), i64::MAX);
+    }
+
+    #[test]
+    fn negative_node_counters_cannot_wrap_to_large_positive_values() {
+        assert!(matches!(unsigned_response(-1, "count"), Err(TransportErrorKind::Malformed(_))));
+        assert_eq!(unsigned_response(0, "count").unwrap(), 0);
+    }
+
+    #[test]
+    fn memo_fee_reads_the_last_change_and_rejects_damaged_histories() {
+        assert_eq!(memo_fee("0").unwrap(), 0);
+        assert_eq!(memo_fee("42").unwrap(), 42);
+        assert_eq!(memo_fee("0:0,100:1,100:2").unwrap(), 2);
+        for bad in [
+            "",
+            "-1",
+            "0:1,-1:2",
+            "10:1,5:2",
+            "0:-1",
+            "0:1,2:x",
+            "0:1,",
+            "x:1,2:3",
+            "0:9223372036854775808",
+        ] {
+            assert!(memo_fee(bad).unwrap_err().is_malformed(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn block_receipts_preserve_order_and_reject_partial_or_unrelated_data() {
+        use crate::{
+            proto::TransactionInfo,
+            types::ReceiptConfirmation::{Included, Solidified},
+        };
+        let receipt = |id, block_number| TransactionInfo {
+            id: vec![id; 32],
+            block_number,
+            ..Default::default()
+        };
+        for status in [Included, Solidified] {
+            assert!(block_receipts(vec![], 1, status).unwrap().is_empty());
+            let valid = block_receipts(vec![receipt(2, 1), receipt(1, 1)], 1, status).unwrap();
+            assert_eq!(valid[0].tx_id.as_slice(), &[2; 32]);
+            assert_eq!(valid[1].confirmation(), status);
+            for bad in [TransactionInfo::default(), receipt(1, 1), receipt(2, 2), receipt(2, 0)] {
+                assert!(
+                    block_receipts(vec![receipt(1, 1), bad], 1, status).unwrap_err().is_malformed()
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn both_builders_validate_credentials_before_connecting() {
+        let invalid_uri = "invalid uri";
+        let full = GrpcTransport::builder()
+            .with_api_key("secret\n")
+            .maybe_api_key(None::<String>)
+            .connect(invalid_uri)
+            .await
+            .err()
+            .unwrap();
+        let solid = SolidityGrpcTransport::builder()
+            .with_api_key("secret\n")
+            .maybe_api_key(None::<String>)
+            .connect(invalid_uri)
+            .await
+            .err()
+            .unwrap();
+        for err in [full, solid] {
+            assert!(err.to_string().contains("invalid TronGrid API key"));
+            assert!(!format!("{err:?}").contains("secret"));
+        }
+    }
 
     const RATE_LIMITED: &str = "protocol error: received message with invalid compression flag: \
         114 (valid flags are 0 and 1) while receiving response with status: 429 Too Many Requests";

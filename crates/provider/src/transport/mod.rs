@@ -113,6 +113,9 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
     /// Fetch on-chain account state.
     async fn get_account(&self, address: Address) -> TransportResult<AccountInfo>;
 
+    /// Return the raw account type, or None for an unactivated address.
+    async fn get_account_type(&self, address: Address) -> TransportResult<Option<i32>>;
+
     /// Fetch account bandwidth/energy resource usage.
     async fn get_account_resource(&self, address: Address) -> TransportResult<AccountResource>;
 
@@ -304,6 +307,11 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
     /// Like [`get_contract`](Self::get_contract) but also populates
     /// [`SmartContractInfo::runtime_bytecode`].
     async fn get_contract_info(&self, address: Address) -> TransportResult<SmartContractInfo>;
+    /// Look up deployed metadata, returning None for an empty contract response.
+    async fn find_contract_info(
+        &self,
+        address: Address,
+    ) -> TransportResult<Option<SmartContractInfo>>;
 
     /// List all super representatives and candidates.
     async fn list_witnesses(&self) -> TransportResult<Vec<WitnessInfo>>;
@@ -471,7 +479,7 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
     /// Fetch the historical energy price schedule (colon-separated pairs).
     async fn get_energy_prices(&self) -> TransportResult<String>;
 
-    /// Fetch the memo-attach fee schedule.
+    /// Fetch the current memo fee in sun.
     async fn get_memo_fee(&self) -> TransportResult<u64>;
 
     // --- Network / chain ---
@@ -499,10 +507,11 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
     /// Fetch a block by its hash (block id).
     async fn get_block_by_id(&self, block_id: B256) -> TransportResult<Option<BlockInfo>>;
 
-    /// Fetch the `count` most recent blocks.
+    /// Fetch the `count` most recent blocks in ascending order. Accepts 1 to 99.
     async fn get_blocks_by_latest_num(&self, count: i64) -> TransportResult<Vec<BlockInfo>>;
 
-    /// Fetch blocks in the range `[start, end)`.
+    /// Fetch up to 100 blocks in ascending order over `[start, end)`.
+    /// An empty range returns an empty list without a request.
     async fn get_blocks_by_limit(&self, start: i64, end: i64) -> TransportResult<Vec<BlockInfo>>;
 
     /// Count transactions in a given block by block number.
@@ -539,6 +548,11 @@ pub trait TronTransport: Send + Sync + 'static + private::Sealed {
 
     /// Fetch a single pending transaction by id.
     async fn get_transaction_from_pending(&self, tx_id: TxId) -> TransportResult<Transaction>;
+    /// Look up a pending transaction, returning None if it left the pool.
+    async fn find_pending_transaction(&self, tx_id: TxId) -> TransportResult<Option<Transaction>>;
+
+    /// Fetch pending transaction IDs without issuing a separate RPC per transaction.
+    async fn get_pending_transaction_ids(&self) -> TransportResult<Vec<TxId>>;
 
     /// Fetch all pending transactions.
     async fn get_pending_transactions(&self) -> TransportResult<Vec<Transaction>>;

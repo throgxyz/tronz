@@ -3932,7 +3932,7 @@ dependencies = [
 
 [[package]]
 name = "tron-provider"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "async-trait",
  "auto_impl",
@@ -4011,7 +4011,7 @@ dependencies = [
 
 [[package]]
 name = "tron-signer-aws"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -4041,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "tronz"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "hex",
