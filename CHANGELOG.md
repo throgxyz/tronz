@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1](https://github.com/throgxyz/tronz/compare/v0.7.0...v0.7.1) - 2026-12-31
+
+### Fixed
+
+- improve transaction reliability and resource preflight ([#86](https://github.com/throgxyz/tronz/pull/86))
+
 ### Added
 
 - Add explicit Stake 2.0 delegation queries, strict single-signer selection and Stake 2.0 preflight.
